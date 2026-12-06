@@ -192,6 +192,10 @@ async function infra(env) {
     env,
     "SELECT at, kind, detail FROM incidents ORDER BY id DESC LIMIT 20",
   );
+  const events = await all(
+    env,
+    "SELECT bot_key, at, kind, detail FROM bot_events ORDER BY id DESC LIMIT 15",
+  );
   const lastSuccess = await row(
     env,
     "SELECT job_id, kind, updated_at FROM jobs WHERE state='done' ORDER BY updated_at DESC LIMIT 1",
@@ -220,6 +224,7 @@ async function infra(env) {
     bots,
     last_success: lastSuccess,
     incidents,
+    events,
     recent_jobs: recentJobs,
   });
 }

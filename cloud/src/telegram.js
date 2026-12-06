@@ -3,6 +3,7 @@
 // MTProto work belong to the Windows engine.
 
 import { decryptToken } from "./crypto.js";
+import { nowSeconds, run } from "./db.js";
 
 const DEFAULT_API = "https://api.telegram.org";
 
@@ -50,5 +51,25 @@ export async function sendText(env, bot, chatId, text, markup) {
     disable_web_page_preview: true,
   };
   if (markup) payload.reply_markup = markup;
-  return callBotApi(env, token, "sendMessage", payload, env.TELEGRAM_API_BASE || DEFAULT_API);
+  const answer = await callBotApi(
+    env,
+    token,
+    "sendMessage",
+    payload,
+    env.TELEGRAM_API_BASE || DEFAULT_API,
+  );
+  if (!answer.ok) {
+    // A rejected send is otherwise invisible: the update was delivered, the
+    // webhook answered 200 and nothing retries. Record it on the bot row.
+    try {
+      await run(env, "UPDATE bots SET last_error=?, updated_at=? WHERE bot_key=?", [
+        `sendMessage: ${String(answer.description || "failed")}`.slice(0, 300),
+        nowSeconds(),
+        bot.bot_key,
+      ]);
+    } catch {
+      // bookkeeping must never break the reply path
+    }
+  }
+  return answer;
 }
