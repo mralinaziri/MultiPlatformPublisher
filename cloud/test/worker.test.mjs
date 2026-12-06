@@ -1,0 +1,305 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import worker from "../src/index.js";
+import {
+  fakeTelegram,
+  makeCtx,
+  makeEnv,
+  signedRequest,
+  webhookRequest,
+} from "./shim.mjs";
+
+async function syncEngine(env, extra = {}) {
+  const response = await worker.fetch(
+    await signedRequest(env, "/engine/sync", {
+      bots: [
+        {
+          account_id: 5,
+          username: "alinaziri11bot",
+          token: "123:ABC",
+          enabled: true,
+          config: {
+            welcome: "<b>سلام</b> به ربات",
+            menus: [{ id: "main", title: "منو", text: "یک گزینه انتخاب کن" }],
+            buttons: [
+              { id: "plans", label: "💎 تعرفه‌ها", action: "plans", keyboard: "inline" },
+            ],
+          },
+        },
+      ],
+      plans: [
+        { code: "p1", name: "پلن یک", price_toman: 250000, group_limit: 10, active: true },
+      ],
+      payments: {
+        card_number: "6104337380460277",
+        card_owner: "علی",
+        configured: true,
+        support_url: "https://t.me/alinaziribot",
+      },
+      customers: [
+        {
+          telegram_user_id: "248157325",
+          code: "C-1",
+          status: "active",
+          balance: 12000,
+          plan_code: "p1",
+          group_limit: 10,
+          daily_limit: 50,
+          daily_used: 3,
+        },
+      ],
+      ...extra,
+    }),
+    env,
+    makeCtx(),
+  );
+  return response.json();
+}
+
+test("engine endpoints reject unsigned requests", async () => {
+  const env = makeEnv();
+  const response = await worker.fetch(
+    new Request("https://hybrid.test/engine/claim", {
+      method: "POST",
+      body: JSON.stringify({ limit: 1 }),
+    }),
+    env,
+    makeCtx(),
+  );
+  assert.equal(response.status, 401);
+});
+
+test("sync stores the bot and encrypts its token", async () => {
+  const env = makeEnv();
+  const payload = await syncEngine(env);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.bots.length, 1);
+  assert.match(payload.bots[0].webhook_url, /^https:\/\/hybrid\.test\/tg\/[a-f0-9]+\/webhook$/);
+  const stored = await env.MPP_DB.prepare("SELECT token_enc FROM bots").first();
+  assert.ok(stored.token_enc);
+  assert.ok(!stored.token_enc.includes("123:ABC"));
+});
+
+test("a delta sync does not rewrite the customer mirror", async () => {
+  const env = makeEnv();
+  await syncEngine(env);
+  await env.MPP_DB.prepare("UPDATE customers SET balance=999 WHERE telegram_user_id='248157325'").run();
+  await syncEngine(env, {
+    customers: [],
+    customers_included: false,
+  });
+  const row = await env.MPP_DB.prepare(
+    "SELECT balance FROM customers WHERE telegram_user_id='248157325'",
+  ).first();
+  assert.equal(row.balance, 999);
+});
+
+test("webhook /start is answered at the edge without the engine", async () => {
+  const env = makeEnv();
+  const synced = await syncEngine(env);
+  const bot = synced.bots[0];
+  const telegram = fakeTelegram();
+  try {
+    const ctx = makeCtx();
+    const response = await worker.fetch(
+      await webhookRequest(env, bot.bot_key, bot.secret_token, {
+        update_id: 10,
+        message: {
+          message_id: 1,
+          from: { id: 248157325, first_name: "Ali" },
+          chat: { id: 248157325, type: "private" },
+          text: "/start",
+        },
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(response.status, 200);
+    await Promise.all(ctx.waits);
+    const texts = telegram.sentTexts();
+    assert.equal(texts.length, 1);
+    assert.match(texts[0].body.text, /سلام/);
+    assert.ok(texts[0].body.reply_markup.inline_keyboard.length >= 1);
+  } finally {
+    telegram.restore();
+  }
+});
+
+test("webhook with a wrong secret is refused", async () => {
+  const env = makeEnv();
+  const synced = await syncEngine(env);
+  const bot = synced.bots[0];
+  const response = await worker.fetch(
+    await webhookRequest(env, bot.bot_key, "wrong-secret", { update_id: 1 }),
+    env,
+    makeCtx(),
+  );
+  assert.equal(response.status, 403);
+});
+
+test("a receipt photo becomes a durable job and is acknowledged", async () => {
+  const env = makeEnv();
+  const synced = await syncEngine(env);
+  const bot = synced.bots[0];
+  const telegram = fakeTelegram();
+  try {
+    // The card screen arms the plan first.
+    const ctx = makeCtx();
+    await worker.fetch(
+      await webhookRequest(env, bot.bot_key, bot.secret_token, {
+        update_id: 20,
+        callback_query: {
+          id: "cb1",
+          data: "sb:buy:p1",
+          from: { id: 248157325 },
+          message: { message_id: 2, chat: { id: 248157325, type: "private" } },
+        },
+      }),
+      env,
+      ctx,
+    );
+    await Promise.all(ctx.waits);
+
+    const ctx2 = makeCtx();
+    await worker.fetch(
+      await webhookRequest(env, bot.bot_key, bot.secret_token, {
+        update_id: 21,
+        message: {
+          message_id: 3,
+          from: { id: 248157325 },
+          chat: { id: 248157325, type: "private" },
+          photo: [{ file_id: "f1", file_unique_id: "u1" }],
+        },
+      }),
+      env,
+      ctx2,
+    );
+    await Promise.all(ctx2.waits);
+
+    const job = await env.MPP_DB.prepare("SELECT payload, state FROM jobs").first();
+    assert.equal(job.state, "queued");
+    assert.equal(JSON.parse(job.payload).plan_code, "p1");
+    assert.equal(env.QUEUE_JOBS.sent.length, 1);
+    assert.match(
+      telegram.sentTexts().at(-1).body.text,
+      /رسید دریافت شد/,
+    );
+  } finally {
+    telegram.restore();
+  }
+});
+
+test("a channel post is queued for the engine", async () => {
+  const env = makeEnv();
+  const synced = await syncEngine(env);
+  const bot = synced.bots[0];
+  const ctx = makeCtx();
+  await worker.fetch(
+    await webhookRequest(env, bot.bot_key, bot.secret_token, {
+      update_id: 30,
+      channel_post: {
+        message_id: 9,
+        chat: { id: -100123, type: "channel" },
+        text: "خبر تازه",
+      },
+    }),
+    env,
+    ctx,
+  );
+  await Promise.all(ctx.waits);
+  const job = await env.MPP_DB.prepare("SELECT kind, state FROM jobs").first();
+  assert.equal(job.kind, "channel_post");
+  assert.equal(job.state, "queued");
+});
+
+test("claim leases a job once and result is idempotent", async () => {
+  const env = makeEnv();
+  await syncEngine(env);
+  await env.MPP_DB.prepare(
+    "INSERT INTO jobs (job_id, kind, state, created_at, updated_at) VALUES ('j1','ping','queued',1,1)",
+  ).run();
+
+  const first = await (
+    await worker.fetch(
+      await signedRequest(env, "/engine/claim", { limit: 5 }),
+      env,
+      makeCtx(),
+    )
+  ).json();
+  assert.equal(first.jobs.length, 1);
+  assert.equal(first.jobs[0].job_id, "j1");
+
+  const second = await (
+    await worker.fetch(
+      await signedRequest(env, "/engine/claim", { limit: 5 }),
+      env,
+      makeCtx(),
+    )
+  ).json();
+  assert.equal(second.jobs.length, 0);
+
+  const done = await (
+    await worker.fetch(
+      await signedRequest(env, "/engine/result", { job_id: "j1", state: "done" }),
+      env,
+      makeCtx(),
+    )
+  ).json();
+  assert.equal(done.state, "done");
+
+  const again = await (
+    await worker.fetch(
+      await signedRequest(env, "/engine/result", { job_id: "j1", state: "failed" }),
+      env,
+      makeCtx(),
+    )
+  ).json();
+  assert.equal(again.idempotent, true);
+  assert.equal(again.state, "done");
+});
+
+test("infra API needs the owner token and reports the engine state", async () => {
+  const env = makeEnv();
+  await syncEngine(env);
+  const denied = await worker.fetch(
+    new Request("https://hybrid.test/api/infra"),
+    env,
+    makeCtx(),
+  );
+  assert.equal(denied.status, 401);
+
+  await worker.fetch(
+    await signedRequest(env, "/engine/heartbeat", {
+      status: "online",
+      version: "3.0.0",
+      pending_jobs: 0,
+    }),
+    env,
+    makeCtx(),
+  );
+  const response = await worker.fetch(
+    new Request("https://hybrid.test/api/infra", {
+      headers: { authorization: "Bearer admin-token-for-tests" },
+    }),
+    env,
+    makeCtx(),
+  );
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.engine.state, "online");
+  assert.equal(body.bots.length, 1);
+  assert.equal(body.cloud.d1, "connected");
+});
+
+test("cron returns expired leases to the queue without duplicating work", async () => {
+  const env = makeEnv();
+  await env.MPP_DB.prepare(
+    "INSERT INTO jobs (job_id, kind, state, attempts, max_attempts, lease_until, created_at, updated_at) VALUES ('j2','ping','leased',1,5,1,1,1)",
+  ).run();
+  const ctx = makeCtx();
+  await worker.scheduled({}, env, ctx);
+  await Promise.all(ctx.waits);
+  const job = await env.MPP_DB.prepare("SELECT state FROM jobs WHERE job_id='j2'").first();
+  assert.equal(job.state, "queued");
+});

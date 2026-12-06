@@ -28,13 +28,12 @@ from typing import Any
 
 from .admin.bot import (
     HELP_US_BUTTON,
-    HELP_US_INTRO,
-    HELP_US_JOIN,
     helper_claim_view,
     helper_finished_text,
     helper_tasks_view,
     helper_waiting_text,
 )
+from .cooperation import texts as coop_texts
 from .customers.payments import ReceiptPending
 from .customers.plans import duration_label, plan_emoji
 from .database.clock import utcnow
@@ -889,6 +888,25 @@ class SubBotService:
     def _recent_replies(self, account_id: int) -> int:
         return self._reply_counters.get(account_id, 0)
 
+    # -------------------------------------------------- hybrid (cloud) bridge
+
+    def config_for(self, account_id: int) -> dict[str, Any]:
+        """The live menu config of one sub-bot (used by a cloud-delivered job)."""
+        with self.app.db.session() as session:
+            return self._config(session, int(account_id))
+
+    def transport_for(self, account_id: int) -> Transport | None:
+        return self._transport(int(account_id))
+
+    def username_for(self, account_id: int) -> str:
+        with self.app.db.session() as session:
+            row = (
+                session.query(SubBotConfig)
+                .filter(SubBotConfig.account_id == int(account_id))
+                .first()
+            )
+            return (row.username or "") if row is not None else ""
+
     def send_to(
         self, account_id: int, chat_id: Any, text: str,
         markup: dict[str, Any] | None = None,
@@ -1422,6 +1440,12 @@ class SubBotService:
             getattr(self.app.config.telegram, "update_poll_timeout", 10) or 10
         )
         while not stop.is_set():
+            hybrid = getattr(self.app, "hybrid", None)
+            if hybrid is not None and hybrid.cloud_manages(account_id):
+                # The Worker webhook owns these updates: polling the same token
+                # would fight it (Telegram answers 409 to one of the two).
+                stop.wait(3)
+                continue
             try:
                 with self.app.db.session() as session:
                     config = self._config(session, account_id)
@@ -1582,14 +1606,74 @@ def handle_update(
             text, markup = account_status_view(app, user)
             send(chat_id, text, markup)
         elif action == "help":
-            # Built-in volunteer flow: the cooperation deal plus the signup
-            # button; the reference code comes only after the groups are done.
-            send(
-                chat_id, HELP_US_INTRO,
-                {"inline_keyboard": [[dict(HELP_US_JOIN)]]},
-            )
+            # The cooperation module: one group per request, real verification.
+            text, markup = coop_texts.welcome_view()
+            send(chat_id, text, markup)
         else:
             send(chat_id, button["response"])
+
+    def cooperation_callback(data: str, callback: dict[str, Any]) -> None:
+        """The cooperation module inside a sub-bot (same service, same rules)."""
+        service = getattr(app, "cooperation", None) if app is not None else None
+        user = callback.get("from") or {}
+        user_id = str(user.get("id") or "")
+        chat_id = ((callback.get("message") or {}).get("chat") or {}).get("id")
+        if service is None or chat_id is None or not user_id.isdigit():
+            send(chat_id, "برای ثبت همکاری دوباره /start را بزن.")
+            return
+        if data == "co:menu":
+            text, markup = coop_texts.welcome_view()
+            send(chat_id, text, markup)
+            return
+        if data == "co:guide":
+            text, markup = coop_texts.guide_view()
+            send(chat_id, text, markup)
+            return
+        if data == "co:contact":
+            text, markup = coop_texts.contact_view()
+            send(chat_id, text, markup)
+            return
+        if data == "co:history":
+            rows = service.helper_history(user_id)
+            text, markup = coop_texts.history_view(rows)
+            send(chat_id, text, markup)
+            return
+        if data.startswith("co:ok:"):
+            try:
+                outcome = service.submit_done(
+                    user_id, int(data.rsplit(":", 1)[-1]),
+                    verifier=getattr(app, "cooperation_verifier", None),
+                )
+            except (TypeError, ValueError) as exc:
+                send(chat_id, f"ثبت نشد: {exc}")
+                return
+            text, markup = coop_texts.result_view(outcome)
+            send(chat_id, text, markup)
+            return
+        full_name = " ".join(
+            part for part in (user.get("first_name"), user.get("last_name")) if part
+        ).strip()
+        try:
+            outcome = service.request_task(
+                user_id, next_task=data == "co:next",
+                username=str(user.get("username") or ""),
+                full_name=full_name, actor="helper",
+            )
+        except (TypeError, ValueError) as exc:
+            send(chat_id, f"ثبت نشد: {exc}")
+            return
+        state = str(outcome.get("state") or "")
+        if state == "task":
+            text, markup = coop_texts.task_view(outcome["task"])
+        elif state == "open":
+            text, markup = coop_texts.waiting_view(outcome["task"])
+        elif state == "cooldown":
+            text, markup = coop_texts.cooldown_view(int(outcome.get("seconds") or 3))
+        elif state == "no_bots":
+            text, markup = coop_texts.no_bots_view()
+        else:
+            text, markup = coop_texts.no_task_view(service.stats())
+        send(chat_id, text, markup)
 
     def helper_callback(data: str, callback: dict[str, Any]) -> None:
         """The same HELP-2026 volunteer flow as the owner's manager bot."""
@@ -1672,6 +1756,9 @@ def handle_update(
                 text, markup = gate_reply()
                 send(chat_id, text, markup)
                 return sent
+        if data.startswith("co:"):
+            cooperation_callback(data, callback)
+            return sent
         if data.startswith("h:"):
             helper_callback(data, callback)
             return sent

@@ -3604,7 +3604,92 @@ def _register_console_commands(sub, _jsonable) -> None:
     chain_run.add_argument("--apply", action="store_true", help="actually queue the messages")
     chain_run.set_defaults(func=_guarded(cli_console.cmd_chains_run))
 
+    # ------------------------------------------------------- hybrid (cloud)
+    cloud = sub.add_parser(
+        "cloud", help="always-on Cloudflare layer + Windows engine"
+    )
+    cloud_sub = cloud.add_subparsers(dest="cloud_command", required=True)
+    cloud_status = _jsonable(
+        cloud_sub.add_parser("status", help="engine, cloud and queue status")
+    )
+    cloud_status.set_defaults(func=cmd_cloud_status)
+    cloud_sync = _jsonable(
+        cloud_sub.add_parser("sync", help="push the mirror and set the webhooks")
+    )
+    cloud_sync.set_defaults(func=cmd_cloud_sync)
+    cloud_webhooks = _jsonable(
+        cloud_sub.add_parser("webhooks", help="register or delete bot webhooks")
+    )
+    cloud_webhooks.add_argument(
+        "--delete", action="store_true", help="return to local long polling"
+    )
+    cloud_webhooks.set_defaults(func=cmd_cloud_webhooks)
+    cloud_check = _jsonable(
+        cloud_sub.add_parser("check", help="probe the Worker /health endpoint")
+    )
+    cloud_check.set_defaults(func=cmd_cloud_check)
 
+
+
+def cmd_cloud_status(args, config: AppConfig) -> int:
+    """Engine, cloud and queue status as one JSON snapshot."""
+    app = App(config)
+    try:
+        info = app.hybrid.snapshot()
+    finally:
+        app.close()
+    print(json.dumps(info, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_cloud_sync(args, config: AppConfig) -> int:
+    """Push the bots/plans/customers mirror and switch bots to webhook mode."""
+    app = App(config)
+    try:
+        if not app.hybrid.enabled:
+            print("cloud layer is disabled: set [cloud] enabled/url/engine_secret")
+            return 2
+        answer = app.hybrid.sync()
+        print(json.dumps({
+            "ok": True,
+            "bots": answer.get("bots") or [],
+            "pending_jobs": answer.get("pending_jobs", 0),
+            "engine_state": answer.get("engine_state", ""),
+        }, ensure_ascii=False, indent=2))
+    finally:
+        app.close()
+    return 0
+
+
+def cmd_cloud_webhooks(args, config: AppConfig) -> int:
+    """Register the webhooks, or return every bot to local long polling."""
+    app = App(config)
+    try:
+        if not app.hybrid.enabled:
+            print("cloud layer is disabled: set [cloud] enabled/url/engine_secret")
+            return 2
+        if args.delete:
+            result = app.hybrid.clear_webhooks()
+        else:
+            app.hybrid.sync()
+            result = {"ok": True, "managed": sorted(app.hybrid.status()["managed_accounts"])}
+    finally:
+        app.close()
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def cmd_cloud_check(args, config: AppConfig) -> int:
+    """Probe the Worker's public /health endpoint (no token needed)."""
+    app = App(config)
+    try:
+        if not app.hybrid.enabled:
+            print("cloud layer is disabled: set [cloud] enabled/url/engine_secret")
+            return 2
+        print(json.dumps(app.hybrid.client.health(), ensure_ascii=False, indent=2))
+    finally:
+        app.close()
+    return 0
 def main(argv: list[str] | None = None) -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]

@@ -66,6 +66,19 @@
 | R-055 | بکاپ رمزنگاری‌شده + `integrity_check` + بازگردانی | `IMPLEMENTED` | `mpp/backup/` |
 | R-056 | مخزن GitHub فقط کد و مستندات امن؛ هیچ Secret | `IMPLEMENTED` | `.gitignore`, `scripts/security/scan_secrets.py`, CI |
 
+## ز. همکاری با ما (Cooperation)
+
+| شناسه | نیازمندی | وضعیت | شاهد |
+|---|---|---|---|
+| R-070 | دکمهٔ همکاری در همهٔ ربات‌ها برای هر کاربر، حتی بدون اشتراک | `TESTED` | `mpp/admin/bot.py` (`h:help` → `co:*`)، `mpp/sub_bots.py`، `tests/test_cooperation_module.py` |
+| R-071 | هر درخواست یک لینک گروه + فهرست ربات‌های غایب آن گروه | `TESTED` | `CooperationService.request_task` |
+| R-072 | توزیع تصادفی، بدون تخصیص هم‌زمان یک گروه به دو نفر | `TESTED` | ایندکس `uq_coop_open_task_group`، تست هم‌زمانی ۶ رشته |
+| R-073 | «وظیفهٔ بعدی» برای آزادسازی گروه و مهلت/آزادسازی خودکار | `TESTED` | `request_task(next_task=True)`، `release_expired()` |
+| R-074 | تأیید واقعی حضور هر ربات؛ در نبود پاسخ، تأیید دستی مدیر | `TESTED` | `BotMembershipVerifier`، `owner_approve/owner_reject` |
+| R-075 | ربات‌های پویا؛ ربات تازه، گروه‌های تکمیل‌شده را دوباره باز می‌کند | `TESTED` | `sync_bots()` + `_reopen`، تست dynamic |
+| R-076 | آمار، تاریخچهٔ فعالیت و عدم نمایش لینک/دادهٔ سایر همکاران | `TESTED` | `stats()`، `events()`، `helper_history()` |
+| R-077 | پنل مدیریت فارسی: آمار، فیلتر/جست‌وجو، ویرایش، بازگرداندن، ربات‌ها | `IMPLEMENTED` | `CooperationCenterPage` (باز‌کردن پنل در این محیط تست نشده) |
+
 ## و. معماری Always-On (تأییدشده، پیاده‌نشده)
 
 | شناسه | نیازمندی | وضعیت | یادداشت |

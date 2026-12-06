@@ -111,6 +111,19 @@ class BotUpdatePoller:
         """
         if self.adapter is None or not self.adapter.enabled:
             return 0
+        hybrid = getattr(self.app, "hybrid", None)
+        if hybrid is not None:
+            account_id = self.account_id
+            if account_id is None:
+                try:
+                    account_id = self.app.manager_bot_account_id()
+                except Exception:  # noqa: BLE001
+                    account_id = None
+            if hybrid.cloud_manages(account_id):
+                # The Cloudflare webhook owns this token while the hybrid layer
+                # is active; getUpdates would get a 409 and delete the webhook.
+                await asyncio.sleep(2)
+                return 0
         try:
             offset = await self._bootstrap_offset()
         except RuntimeError:
@@ -294,6 +307,19 @@ class BotUpdatePoller:
                 # poll_once already sleeps on failures; a successful empty long
                 # poll returns immediately, so add a tiny guard against a busy loop.
                 await asyncio.sleep(0.2)
+
+    async def handle_webhook_update(self, update: dict) -> None:
+        """Process one update delivered by the cloud layer (no polling)."""
+        if not isinstance(update, dict) or not update:
+            return
+        if "my_chat_member" in update:
+            self._log_membership(update.get("my_chat_member") or {})
+            return
+        if "channel_post" in update:
+            await asyncio.to_thread(self.app.bot_collector.record_update, update)
+            return
+        if self.admin_bot is not None:
+            await self.admin_bot.handle_update(update)
 
     def status(self) -> dict:
         return {

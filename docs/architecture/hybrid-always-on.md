@@ -1,8 +1,12 @@
 # معماری Hybrid Always-On
 
-**وضعیت پیاده‌سازی: `PLANNED`** — تصمیم تأییدشده است (ADR-004)، اما در تاریخ ۲۰۲۶-۱۲-۰۵
-هیچ کدی از لایهٔ Cloud، Heartbeat یا صف مشترک در مخزن وجود ندارد. این سند **طرح** است،
-نه توصیف رفتار فعلی.
+**وضعیت پیاده‌سازی: `TESTED` (محلی) — ۲۰۲۶-۱۲-۰۶.** کد موجود است:
+`cloud/` (Worker + D1 + Queues + Durable Object + Cron) و `mpp/hybrid/` (موتور ویندوز:
+Heartbeat، sync، claim، اجرا، گزارش، idempotency محلی). تست‌ها بدون شبکه سبزند.
+**هنوز روی حساب Cloudflare منتشر نشده و وب‌هوک واقعی تلگرام آزمایش نشده** (T-016/T-017)،
+پس ادعای «۲۴/۷ عملیاتی» درست نیست.
+
+> رفتار امروز بدون تنظیم `[cloud]`: دقیقاً همان نسخهٔ محلی قبلی (long polling).
 
 > اگر دنبال رفتار امروز سیستم هستی: [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) و
 > [`windows-execution-engine.md`](windows-execution-engine.md).
@@ -119,7 +123,16 @@ Heartbeat فقط یک عدد و برچسب زمانی است؛ هیچ دادهٔ
 | هزینه | Workers/D1/Queues | سقف هزینهٔ ماهانه پیش از پیاده‌سازی |
 | CI/CD | انتشار Worker | فقط پس از تست محلی با `wrangler dev` |
 
-## ۷. وضعیت کارها
+## ۷. وضعیت کارها و آنچه واقعاً پیاده شد
 
-پیاده‌سازی به T-010 … T-015 در [`PENDING_TASKS.md`](../project-memory/PENDING_TASKS.md)
-شکسته شده است. تا بسته‌شدن T-011، هیچ‌کدام از این رفتارها را «موجود» گزارش نکن.
+| بخش | وضعیت | شاهد |
+|---|---|---|
+| دریافت وب‌هوک + پاسخ ۲۰۰ سریع | `TESTED` | `cloud/src/index.js`، `cloud/test/worker.test.mjs` |
+| دستورهای سبک در لبه | `TESTED` | `cloud/src/light.js` (`/start`, `/plans`, `/status`, منو، کارت) |
+| صف پایدار + lease + idempotency | `TESTED` | `cloud/src/engine.js`، `tests/test_hybrid_engine.py` |
+| Heartbeat و پنجرهٔ Online/Stale/Offline | `TESTED` | `engineState` + Cron + Durable Object |
+| بازیابی Job پس از روشن‌شدن PC | `TESTED` (واحد) | `claim` + `processed_cloud_jobs` |
+| انتشار واقعی روی Cloudflare | `PLANNED` | T-016 |
+| وب‌هوک واقعی تلگرام | `PLANNED` | T-017 |
+
+جزئیات استقرار و هزینه: [`cloud/README.md`](../../cloud/README.md).

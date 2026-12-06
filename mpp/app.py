@@ -47,6 +47,7 @@ from .core import (
     analyze_capacity,
 )
 from .customers import CustomerService, PaymentService, PlansService
+from .cooperation import BotMembershipVerifier, CooperationService
 from .customers.helpers import HelperService
 from .customers.onboarding import OnboardingService
 from .database import (
@@ -285,6 +286,12 @@ class App:
         self.onboarding = OnboardingService(self)
         # One-click sub-bots: builder, edited menus and live dispatchers.
         self.sub_bots = SubBotService(self)
+        # Hybrid always-on layer: inert unless [cloud] is enabled with a URL and
+        # the engine secret. When active it switches the bots to webhook mode and
+        # drains the cloud job queue on this machine.
+        from .hybrid import HybridService
+
+        self.hybrid = HybridService(self)
         # Every token added from the panel becomes a managed sub-bot of this
         # forwarder (the manager bot and onboarding slots are excluded).
         self.bots.on_added = self._auto_enroll_bot
@@ -295,6 +302,19 @@ class App:
         self.moderation = ModerationEngine(self.db, self.state)
         self.repetition = RepetitionManager(self, self.state, moderation=self.moderation)
         self.helpers = HelperService(self.db, self.state)
+        # Cooperation module: volunteers add the collection's bots to groups.
+        # Its own tables, its own verifier; nothing here touches forwarding.
+        self.cooperation = CooperationService(self.db, self.state)
+        self.cooperation_verifier = BotMembershipVerifier(
+            self.credentials,
+            api_base=config.telegram.api_base,
+            proxy_url=resolve_proxy_url(config.telegram.proxy_url),
+        )
+        try:
+            self.cooperation.sync_bots()
+            self.cooperation.sync_from_helper_pool()
+        except Exception:  # noqa: BLE001 - a fresh DB must still start
+            log.exception("cooperation module could not sync its starting data")
         if config.mock_mode or not config.telegram.require_vpn_isolation:
             # Mock mode is fully offline, and a direct connection has no VPN
             # route to isolate: no kill switch in either case.
@@ -1034,6 +1054,36 @@ class App:
             "errors": errors,
             "account_id": selected,
         }
+
+    def import_cooperation_groups(self, text: str,
+                                  *, actor: str = "manager") -> dict[str, Any]:
+        """Bulk-add pasted links straight to the cooperation module's queue.
+
+        Parsing is shared with the destination importer (one place for t.me
+        links, @usernames and numeric ids); duplicates are refused by the
+        module's own unique key, never inserted twice.
+        """
+        rows: list[dict[str, Any]] = []
+        errors: list[dict[str, Any]] = []
+        for index, raw in enumerate((text or "").splitlines(), start=1):
+            if not raw.strip():
+                continue
+            if len(rows) >= self.DESTINATION_IMPORT_LIMIT:
+                break
+            try:
+                parsed = self._parse_destination_line(raw)
+            except ValueError as exc:
+                errors.append({"line": index, "value": raw.strip()[:120], "error": str(exc)})
+                continue
+            parsed["source"] = "panel"
+            rows.append(parsed)
+        result = self.cooperation.add_groups(rows, actor=actor)
+        result["errors"] = errors + list(result.get("errors") or [])
+        return result
+
+    def cooperation_seed_from_pool(self, *, actor: str = "manager") -> dict[str, Any]:
+        """Copy the HELP-2026 destination list into the cooperation queue."""
+        return self.cooperation.sync_from_helper_pool(actor=actor)
 
     DESTINATION_IMPORT_LIMIT = 500
 
@@ -3081,6 +3131,9 @@ class App:
         except Exception:
             log.exception("automatic backup failed")
         prevent_sleep()
+        # The hybrid loop starts with the engine: a sync registers the webhooks,
+        # then it heartbeats and drains the cloud queue in this process.
+        self.hybrid.start()
         tasks: list[asyncio.Task] = [
             asyncio.create_task(self.scheduler.run_forever()),
             asyncio.create_task(self._maintenance_loop()),
@@ -3112,6 +3165,7 @@ class App:
         try:
             await asyncio.gather(*tasks)
         finally:
+            self.hybrid.stop()
             for task in tasks:
                 if not task.done():
                     task.cancel()
@@ -3206,6 +3260,10 @@ class App:
         if getattr(self, "_closed", False):
             return
         self._closed = True
+        try:
+            self.hybrid.stop()
+        except Exception:  # noqa: BLE001 - shutdown must never raise
+            log.warning("could not stop the hybrid engine cleanly")
         try:
             self.sub_bots.stop_all()
         except Exception:  # noqa: BLE001 - shutdown must never raise

@@ -1,12 +1,29 @@
-# زیرساخت Cloudflare (طرح) — **PLANNED**
+# زیرساخت Cloudflare — **TESTED (محلی)، هنوز منتشر نشده**
 
-**وضعیت: `PLANNED`.** در تاریخ ۲۰۲۶-۱۲-۰۵ هیچ فایل `wrangler.toml`، هیچ Worker و هیچ
-فراخوانی Cloudflare API در مخزن نیست. این سند طرح پیشنهادی برای ADR-004 است و باید
-پیش از پیاده‌سازی توسط مالک تأیید شود.
+**وضعیت: `TESTED` در تاریخ ۲۰۲۶-۱۲-۰۶.** کد در `cloud/` است: Worker با D1، Queues،
+یک Durable Object (`EnginePresence`) و Cron پنج‌دقیقه‌ای. تست‌های Node با D1 واقعی
+(`node:sqlite`) سبز هستند. **هنوز روی حساب Cloudflare منتشر نشده** و وب‌هوک واقعی
+تلگرام آزمایش نشده است (T-016/T-017). `wrangler dev` هم در این محیط اجرا نشده، چون
+Wrangler نصب نیست.
 
 > هیچ مقدار توکن، Account ID یا Zone ID در این سند نیست. فقط **نام** متغیر.
 
 ---
+
+## ۰. آنچه امروز واقعاً وجود دارد (۲۰۲۶-۱۲-۰۶)
+
+```text
+Telegram ──webhook──▶ Worker (cloud/src/index.js)
+                        ├── D1 MPP_DB       : bots, plans, payments, customers,
+                        │                     jobs, engines, incidents, events
+                        ├── Queues QUEUE_JOBS: اعلان Job + DLQ (mpp-jobs-dlq)
+                        ├── Durable Object   : EnginePresence (heartbeat/offline)
+                        └── Cron */5         : lease منقضی، موتور آفلاین، پاک‌سازی
+Windows Engine ──HMAC-signed HTTPS──▶ /engine/{heartbeat,sync,claim,result}
+Desktop panel  ──Bearer ADMIN_TOKEN──▶ /api/infra
+```
+
+مرجع دقیق فایل‌ها، دستورهای استقرار و برآورد هزینه: [`cloud/README.md`](../../cloud/README.md).
 
 ## ۱. توپولوژی پیشنهادی
 
@@ -91,8 +108,13 @@ npx wrangler deploy               # فقط پس از تأیید مالک
 - [ ] تصمیم دربارهٔ Durable Objects در مقابل Queues برای lease
 - [ ] تعریف قرارداد endpoint موتور (نسخه‌دار، با امضا)
 
-## ۸. آنچه امروز واقعاً وجود دارد
+## ۸. محدودیت‌های شناخته‌شدهٔ پیاده‌سازی
 
-هیچ‌کدام از اجزای بالا پیاده نشده است. تنها صف موجود، صف محلی SQLite است
-([`queue-and-recovery.md`](queue-and-recovery.md)). این سند را به‌عنوان «وضعیت موجود»
-نقل نکن.
+- لبهٔ ابری **درگاه عضویت (MembershipGate) و دستیار AI را اجرا نمی‌کند**؛ این‌ها به Job
+  سپرده می‌شوند و وقتی موتور آفلاین است، کاربر پیام «در صف» می‌گیرد (K-049).
+- آینهٔ مشتریان در D1 با digest همگام می‌شود؛ تغییر مستقیم D1 بیرون از موتور پشتیبانی
+  نمی‌شود.
+- آدرس `webhook_url` از origin درخواست ساخته می‌شود؛ با دامنهٔ اختصاصی، همان دامنه
+  مبنای ثبت وب‌هوک می‌شود.
+- هیچ Session/`api_hash` و هیچ رسانه‌ای در Cloud نیست؛ بازرسی با تست `token_enc` و
+  بازبینی اسکیما انجام می‌شود.

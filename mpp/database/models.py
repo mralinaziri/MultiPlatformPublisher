@@ -987,6 +987,25 @@ class SourceGap(Base):
     note: Mapped[str] = mapped_column(Text, default="")
 
 
+class ProcessedCloudJob(Base):
+    """Local idempotency ledger for jobs delivered by the cloud layer.
+
+    One ``job_id`` may only ever have one real effect. A re-delivered job whose
+    row says ``done`` or ``unknown_result`` is reported again without being
+    executed (ADR-007).
+    """
+
+    __tablename__ = "processed_cloud_jobs"
+
+    job_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(48), default="")
+    state: Mapped[str] = mapped_column(String(24), default="running")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    result_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 ALL_MODELS: tuple[type[Base], ...] = (
     SchemaMigration, Source, MediaAsset, Message, MessageMedia, Account, Bot,
     SubBotConfig, PlatformConnection, Destination, PublishRoute, RouteDestination,
@@ -996,4 +1015,5 @@ ALL_MODELS: tuple[type[Base], ...] = (
     Backup, FormatterRule,
     SourceCheckpoint,
     AccountRateLimit, MetricSample, SourceGap, TelegramUpdate,
+    ProcessedCloudJob,
 )

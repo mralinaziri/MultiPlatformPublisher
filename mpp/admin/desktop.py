@@ -128,6 +128,7 @@ def apply_window_icon(window) -> None:
 # Eight operational tabs, then the monitoring/legacy screens.
 NAV_ITEMS = (
     ("dashboard", "داشبورد"),
+    ("infra", "زیرساخت ۲۴/۷"),
     ("subbots", "ربات‌ساز زیرمجموعه"),
     ("onboarding", "جذب مشترک"),
     ("customization", "شخصی‌سازی"),
@@ -141,6 +142,7 @@ NAV_ITEMS = (
     ("moderation", "مودریشن"),
     ("helpers", "همکاران و ممیزی"),
     ("cooperation", "لیست همکاری"),
+    ("cooperation_center", "همکاری با ما"),
     ("account_groups", "گروه‌های اکانت من"),
     ("groups", "گروه‌های مقصد"),
     ("errors", "خطاها"),
@@ -152,10 +154,11 @@ NAV_ITEMS = (
 )
 
 NAV_ICONS = {
-    "dashboard": "▦", "subbots": "🤖", "onboarding": "🧩", "customization": "🎨",
+    "dashboard": "▦", "infra": "🛰", "subbots": "🤖", "onboarding": "🧩", "customization": "🎨",
     "bots": "⚙",
     "api_sessions": "🔑", "tunnels": "🛡", "customers": "👥", "quota": "📊",
     "chains": "🔁", "routes": "🧭", "moderation": "🚦", "helpers": "🤝", "cooperation": "📋",
+    "cooperation_center": "🤝",
     "account_groups": "🗂",
     "groups": "👥",
     "errors": "⚠", "review": "🔎", "unknown": "❔", "emergency": "⛔",
@@ -5026,11 +5029,556 @@ class PublishRoutesPage(LivePage):
         )
 
 
+class CooperationCenterPage(LivePage):
+    """The cooperation module: queue, volunteers, bots, settings and reports."""
+
+    LOAD_LABEL = "دریافت وضعیت همکاری"
+
+    STATUS_FILTERS = {
+        "همه": "",
+        "در انتظار انجام": "waiting",
+        "تخصیص داده‌شده": "assigned",
+        "در حال انجام": "in_progress",
+        "تکمیل‌شده": "completed",
+        "نیازمند بررسی": "needs_review",
+        "ناموفق": "failed",
+        "غیرفعال": "disabled",
+    }
+
+    def __init__(self, shell, parent) -> None:
+        super().__init__(shell, parent)
+        self._groups: dict[int, dict] = {}
+        self._tasks: dict[int, dict] = {}
+        self._bots: dict[int, dict] = {}
+        self.heading("همکاری با ما")
+
+        self.stats = panel(self)
+        self.stats.pack(fill="x", pady=(0, 8))
+        self.stats_label = tk.Label(
+            self.stats, text="در حال بارگذاری…", bg=PANEL, fg=FG, anchor="e",
+            justify="right", wraplength=1020, font=self.shell.fonts["small"],
+        )
+        self.stats_label.pack(fill="x", padx=14, pady=10)
+
+        settings = panel(self)
+        settings.pack(fill="x", pady=(0, 8))
+        self.caption_bar(settings, "تنظیم توزیع وظیفه")
+        row = tk.Frame(settings, bg=PANEL)
+        row.pack(fill="x", padx=14, pady=(0, 10))
+        self.batch_var = tk.StringVar(value="1")
+        self.bots_var = tk.StringVar(value="2")
+        self.timeout_var = tk.StringVar(value="60")
+        self.field(row, "گروه در هر درخواست", self.batch_var, 4)
+        self.field(row, "ربات در هر وظیفه", self.bots_var, 4)
+        self.field(row, "مهلت (دقیقه)", self.timeout_var, 5)
+        action_button(row, "ذخیرهٔ تنظیمات", self._save_settings, tone="accent").pack(
+            side="right", padx=6
+        )
+        action_button(row, "همگام‌سازی ربات‌های مجموعه", self._sync_bots).pack(
+            side="left", padx=4
+        )
+        action_button(row, "وارد کردن لیست HELP-2026", self._seed_pool).pack(
+            side="left", padx=4
+        )
+
+        add = panel(self)
+        add.pack(fill="x", pady=(0, 8))
+        self.caption_bar(add, "افزودن لینک گروه (تکی یا گروهی)")
+        self.paste = tk.Text(
+            add, height=3, bg=FIELD, fg=FG, insertbackground=FG, relief="flat",
+            font=self.shell.fonts["small"], wrap="word",
+        )
+        self.paste.pack(fill="x", padx=14, pady=(0, 6))
+        add_row = tk.Frame(add, bg=PANEL)
+        add_row.pack(fill="x", padx=14, pady=(0, 10))
+        action_button(add_row, "افزودن به فهرست", self._add_links, tone="accent").pack(
+            side="right", padx=4
+        )
+        tk.Label(
+            add_row,
+            text="هر خط یک لینک: t.me/+… / @یوزرنیم / آیدی عددی — تکراری‌ها رد می‌شوند",
+            bg=PANEL, fg=MUTED, font=self.shell.fonts["small"],
+        ).pack(side="left", padx=6)
+
+        filters = tk.Frame(self, bg=BG)
+        filters.pack(fill="x", pady=(0, 6))
+        self.search_var = tk.StringVar()
+        ttk.Entry(filters, textvariable=self.search_var, width=28,
+                  justify="right").pack(side="right", padx=(0, 6))
+        tk.Label(filters, text="جست‌وجو", bg=BG, fg=MUTED,
+                 font=self.shell.fonts["small"]).pack(side="right", padx=4)
+        self.status_var = tk.StringVar(value="همه")
+        ttk.Combobox(
+            filters, textvariable=self.status_var, values=list(self.STATUS_FILTERS),
+            state="readonly", width=18,
+        ).pack(side="right", padx=6)
+        action_button(filters, "اعمال فیلتر", self.refresh).pack(side="right", padx=4)
+        action_button(filters, "همهٔ گروه‌ها", self._clear_filter).pack(side="left", padx=4)
+
+        groups = panel(self)
+        groups.pack(fill="both", expand=True, pady=(0, 8))
+        self.caption_bar(groups, "گروه‌های وظیفه")
+        inner = tk.Frame(groups, bg=PANEL)
+        inner.pack(fill="both", expand=True, padx=14, pady=(0, 6))
+        self.group_tree = build_tree(
+            inner,
+            ("#", "عنوان", "شناسه", "وضعیت", "همکار", "ربات‌ها", "شروع", "پایان"),
+            widths={"#": 45, "عنوان": 230, "شناسه": 150, "وضعیت": 110,
+                    "همکار": 120, "ربات‌ها": 60, "شروع": 110, "پایان": 110},
+            height=8,
+        )
+        attach_scroll(inner, self.group_tree)
+        group_buttons = tk.Frame(groups, bg=PANEL)
+        group_buttons.pack(fill="x", padx=14, pady=(0, 10))
+        action_button(group_buttons, "ویرایش", self._edit_group).pack(side="right", padx=4)
+        action_button(group_buttons, "فعال/غیرفعال", self._toggle_group).pack(
+            side="right", padx=4
+        )
+        action_button(
+            group_buttons, "بازگرداندن به فهرست", self._recycle_group
+        ).pack(side="right", padx=4)
+        action_button(
+            group_buttons, "حذف", self._delete_group, tone="danger"
+        ).pack(side="right", padx=4)
+
+        tasks = panel(self)
+        tasks.pack(fill="both", expand=True, pady=(0, 8))
+        self.caption_bar(tasks, "وظایف اخیر")
+        task_inner = tk.Frame(tasks, bg=PANEL)
+        task_inner.pack(fill="both", expand=True, padx=14, pady=(0, 6))
+        self.task_tree = build_tree(
+            task_inner,
+            ("#", "گروه", "همکار", "وضعیت", "ربات‌ها", "شروع", "پایان", "خطا"),
+            widths={"#": 45, "گروه": 220, "همکار": 120, "وضعیت": 100,
+                    "ربات‌ها": 60, "شروع": 110, "پایان": 110, "خطا": 240},
+            height=6,
+        )
+        attach_scroll(task_inner, self.task_tree)
+        task_buttons = tk.Frame(tasks, bg=PANEL)
+        task_buttons.pack(fill="x", padx=14, pady=(0, 10))
+        action_button(
+            task_buttons, "تأیید دستی وظیفه", self._approve_task, tone="accent"
+        ).pack(side="right", padx=4)
+        action_button(
+            task_buttons, "رد وظیفه", self._reject_task, tone="danger"
+        ).pack(side="right", padx=4)
+
+        bots = panel(self)
+        bots.pack(fill="both", expand=True)
+        self.caption_bar(bots, "ربات‌های مجموعه")
+        bot_inner = tk.Frame(bots, bg=PANEL)
+        bot_inner.pack(fill="both", expand=True, padx=14, pady=(0, 6))
+        self.bot_tree = build_tree(
+            bot_inner,
+            ("#", "نام", "یوزرنیم", "شناسه عددی", "فعال", "گروه‌های تأییدشده"),
+            widths={"#": 45, "نام": 200, "یوزرنیم": 200, "شناسه عددی": 130,
+                    "فعال": 70, "گروه‌های تأییدشده": 130},
+            height=5,
+        )
+        attach_scroll(bot_inner, self.bot_tree)
+        bot_buttons = tk.Frame(bots, bg=PANEL)
+        bot_buttons.pack(fill="x", padx=14, pady=(0, 10))
+        action_button(bot_buttons, "فعال/غیرفعال ربات", self._toggle_bot).pack(
+            side="right", padx=4
+        )
+        action_button(bot_buttons, "بارخوانی", self.refresh).pack(side="left", padx=4)
+        self.helpers_label = tk.Label(
+            bots, text="", bg=PANEL, fg=MUTED, anchor="e", justify="right",
+            wraplength=1000, font=self.shell.fonts["small"],
+        )
+        self.helpers_label.pack(fill="x", padx=14, pady=(0, 10))
+
+    # ------------------------------------------------------------------ data
+
+    def load(self):
+        service = self.app.cooperation
+        status = self.STATUS_FILTERS.get(self.status_var.get(), "")
+        service.release_expired()
+        service.sync_bots()
+        return {
+            "stats": service.stats(),
+            "groups": service.list_groups(status=status, search=self.search_var.get()),
+            "tasks": service.task_rows(limit=80),
+            "bots": service.list_bots(),
+            "helpers": service.helper_rows(),
+            "settings": service.settings(),
+        }
+
+    def apply(self, data) -> None:
+        stats = data["stats"]
+        self.stats_label.configure(
+            text=(
+                f"کل گروه‌ها: {vm.fa_int(stats['total_groups'])}   |   "
+                f"تکمیل‌شده: {vm.fa_int(stats['completed'])}   |   "
+                f"در انتظار: {vm.fa_int(stats['waiting'])}   |   "
+                f"در حال انجام: {vm.fa_int(stats['assigned'] + stats['in_progress'])}   |   "
+                f"نیازمند بررسی: {vm.fa_int(stats['needs_review'])}   |   "
+                f"ناموفق: {vm.fa_int(stats['failed'])}\n"
+                f"همکاران: {vm.fa_int(stats['helpers'])} "
+                f"(فعال هفتهٔ اخیر: {vm.fa_int(stats['active_helpers'])})   |   "
+                f"وظایف تکمیل‌شده امروز: {vm.fa_int(stats['tasks_today'])}   |   "
+                f"باقی‌مانده: {vm.fa_int(stats['remaining'])}"
+            )
+        )
+        settings = data.get("settings") or {}
+        self.batch_var.set(str(settings.get("batch_size", 1)))
+        self.bots_var.set(str(settings.get("bots_per_task", 2)))
+        self.timeout_var.set(str(settings.get("task_timeout_minutes", 60)))
+
+        self._groups = {row["id"]: row for row in data["groups"]}
+        fill_tree(
+            self.group_tree,
+            [
+                (
+                    row["id"],
+                    (
+                        record_index,
+                        row["title"],
+                        row["external_id"],
+                        row["status_fa"],
+                        row["assigned_helper"] or "—",
+                        f"{vm.fa_int(row['bots_done'])}/{vm.fa_int(row['bots_total'])}",
+                        self._stamp(row["assigned_at"]),
+                        self._stamp(row["completed_at"]),
+                    ),
+                    "ok" if row["status"] == "completed" else (
+                        "muted" if not row["enabled"] else "warn"
+                    ),
+                )
+                for record_index, row in enumerate(data["groups"], start=1)
+            ],
+        )
+        self._tasks = {row["id"]: row for row in data["tasks"]}
+        fill_tree(
+            self.task_tree,
+            [
+                (
+                    row["id"],
+                    (
+                        record_index,
+                        row["title"],
+                        row["helper"] or row["telegram_user_id"],
+                        row["status_fa"],
+                        str(len(row["bots"])),
+                        self._stamp(row["assigned_at"]),
+                        self._stamp(row["finished_at"] or row["deadline_at"]),
+                        row["last_error"] or "",
+                    ),
+                    "ok" if row["status"] == "completed" else (
+                        "bad" if row["status"] in {"failed", "expired"} else "warn"
+                    ),
+                )
+                for record_index, row in enumerate(data["tasks"], start=1)
+            ],
+        )
+        self._bots = {row["id"]: row for row in data["bots"]}
+        fill_tree(
+            self.bot_tree,
+            [
+                (
+                    row["id"],
+                    (
+                        record_index,
+                        row["title"],
+                        f"@{row['username']}" if row["username"] else "—",
+                        row["bot_user_id"] or "—",
+                        "✅" if row["active"] else "⛔",
+                        vm.fa_int(row["verified_groups"]),
+                    ),
+                    "ok" if row["active"] else "muted",
+                )
+                for record_index, row in enumerate(data["bots"], start=1)
+            ],
+        )
+        helpers = data.get("helpers") or []
+        if helpers:
+            top = sorted(helpers, key=lambda row: row["completed_tasks"], reverse=True)[:8]
+            self.helpers_label.configure(
+                text="عملکرد همکاران: " + " | ".join(
+                    f"{row['full_name'] or ('@' + row['username'] if row['username'] else row['telegram_user_id'])}: "
+                    f"{vm.fa_int(row['completed_tasks'])}"
+                    for row in top
+                )
+            )
+        else:
+            self.helpers_label.configure(text="هنوز همکاری ثبت نشده است.")
+
+    @staticmethod
+    def _stamp(value) -> str:
+        return str(value)[:16] if value else "—"
+
+    # --------------------------------------------------------------- actions
+
+    def _clear_filter(self) -> None:
+        self.search_var.set("")
+        self.status_var.set("همه")
+        self.refresh()
+
+    def _add_links(self) -> None:
+        text = self.paste.get("1.0", "end").strip()
+        if not text:
+            return self.shell.set_status("لینکی برای افزودن نیست.", "warn")
+
+        def done(result) -> None:
+            imported = len(result.get("imported") or [])
+            duplicates = len(result.get("duplicates") or [])
+            errors = len(result.get("errors") or [])
+            self.shell.set_status(
+                f"{imported} گروه اضافه شد، {duplicates} تکراری، {errors} خطا.",
+                "ok" if imported else "warn",
+            )
+            self.paste.delete("1.0", "end")
+            self.refresh()
+
+        self.run(
+            "افزودن گروه به فهرست همکاری",
+            lambda: self.app.import_cooperation_groups(text, actor="desktop"),
+            done,
+        )
+
+    def _save_settings(self) -> None:
+        def work():
+            service = self.app.cooperation
+            return {
+                "batch_size": service.set_setting(
+                    "batch_size", int(self.batch_var.get() or 1), actor="desktop"
+                ),
+                "bots_per_task": service.set_setting(
+                    "bots_per_task", int(self.bots_var.get() or 2), actor="desktop"
+                ),
+                "task_timeout_minutes": service.set_setting(
+                    "task_timeout_minutes", int(self.timeout_var.get() or 60),
+                    actor="desktop",
+                ),
+            }
+
+        self.run("ذخیرهٔ تنظیمات همکاری", work)
+
+    def _sync_bots(self) -> None:
+        self.run("همگام‌سازی ربات‌ها", self.app.cooperation.sync_bots)
+
+    def _seed_pool(self) -> None:
+        self.run(
+            "وارد کردن لیست همکاری",
+            lambda: self.app.cooperation_seed_from_pool(actor="desktop"),
+        )
+
+    def _edit_group(self) -> None:
+        group_id = selected_id(self.group_tree)
+        if group_id is None:
+            return self.shell.set_status("یک گروه را انتخاب کنید.", "warn")
+        row = self._groups.get(group_id) or {}
+        title = simpledialog.askstring(
+            "ویرایش عنوان گروه", "عنوان:", initialvalue=row.get("title", ""),
+            parent=self.shell.root,
+        )
+        if title is None:
+            return
+        link = simpledialog.askstring(
+            "لینک دعوت", "لینک دعوت (خالی = بدون تغییر):",
+            initialvalue=row.get("invite_link", ""), parent=self.shell.root,
+        )
+        if link is None:
+            return
+        self.run(
+            "ویرایش گروه",
+            lambda: self.app.cooperation.update_group(
+                group_id, title=title, invite_link=link, actor="desktop"
+            ),
+        )
+
+    def _toggle_group(self) -> None:
+        group_id = selected_id(self.group_tree)
+        if group_id is None:
+            return self.shell.set_status("یک گروه را انتخاب کنید.", "warn")
+        row = self._groups.get(group_id) or {}
+        self.run(
+            "تغییر وضعیت گروه",
+            lambda: self.app.cooperation.set_group_enabled(
+                group_id, not bool(row.get("enabled")), actor="desktop"
+            ),
+        )
+
+    def _recycle_group(self) -> None:
+        group_id = selected_id(self.group_tree)
+        if group_id is None:
+            return self.shell.set_status("یک گروه را انتخاب کنید.", "warn")
+        row = self._groups.get(group_id) or {}
+        if not messagebox.askyesno(
+            "بازگرداندن به فهرست وظایف",
+            f"«{row.get('title', '')}» به فهرست وظایف برگردد؟",
+            parent=self.shell.root,
+        ):
+            return
+        self.run(
+            "بازگرداندن گروه",
+            lambda: self.app.cooperation.recycle_group(group_id, actor="desktop"),
+        )
+
+    def _delete_group(self) -> None:
+        group_id = selected_id(self.group_tree)
+        if group_id is None:
+            return self.shell.set_status("یک گروه را انتخاب کنید.", "warn")
+        row = self._groups.get(group_id) or {}
+        if not messagebox.askyesno(
+            "حذف گروه",
+            f"«{row.get('title', '')}» از فهرست حذف شود؟ تاریخچهٔ وظایف می‌ماند.",
+            parent=self.shell.root,
+        ):
+            return
+        self.run(
+            "حذف گروه",
+            lambda: self.app.cooperation.delete_group(group_id, actor="desktop"),
+        )
+
+    def _approve_task(self) -> None:
+        task_id = selected_id(self.task_tree)
+        if task_id is None:
+            return self.shell.set_status("یک وظیفه را انتخاب کنید.", "warn")
+        self.run(
+            "تأیید دستی وظیفه",
+            lambda: self.app.cooperation.owner_approve(task_id, actor="desktop"),
+        )
+
+    def _reject_task(self) -> None:
+        task_id = selected_id(self.task_tree)
+        if task_id is None:
+            return self.shell.set_status("یک وظیفه را انتخاب کنید.", "warn")
+        note = simpledialog.askstring(
+            "رد وظیفه", "دلیل (اختیاری):", parent=self.shell.root
+        )
+        if note is None:
+            return
+        self.run(
+            "رد وظیفه",
+            lambda: self.app.cooperation.owner_reject(
+                task_id, note=note or "", actor="desktop"
+            ),
+        )
+
+    def _toggle_bot(self) -> None:
+        bot_id = selected_id(self.bot_tree)
+        if bot_id is None:
+            return self.shell.set_status("یک ربات را انتخاب کنید.", "warn")
+        row = self._bots.get(bot_id) or {}
+        self.run(
+            "تغییر وضعیت ربات",
+            lambda: self.app.cooperation.set_bot_active(
+                bot_id, not bool(row.get("active")), actor="desktop"
+            ),
+        )
+
+
 KIND_FA_GROUPS = {"group": "گروه", "channel": "کانال", "chat": "گفتگو"}
+
+
+class InfrastructurePage(LivePage):
+    """Always-on health: Cloudflare layer, engine heartbeat, shared queue."""
+
+    LOAD_LABEL = "بررسی وضعیت زیرساخت"
+
+    def __init__(self, shell, parent) -> None:
+        super().__init__(shell, parent)
+        self.heading("زیرساخت و سلامت ۲۴/۷")
+        self.caption_bar(self, "لایهٔ ابری، موتور ویندوز و صف مشترک")
+        box = panel(self)
+        box.pack(fill="both", expand=True)
+        self.text = tk.Text(
+            box, bg=FIELD, fg=FG, insertbackground=FG, relief="flat", bd=0,
+            font=self.shell.fonts["mono"], wrap="word", padx=12, pady=10,
+        )
+        self.text.pack(fill="both", expand=True, padx=10, pady=10)
+        self.text.configure(state="disabled")
+        self.refresh()
+
+    def load(self):
+        return self.app.hybrid.snapshot()
+
+    def apply(self, data) -> None:
+        info = data or {}
+        engine = info.get("engine") or {}
+        local = info.get("local_queue") or {}
+        lines: list[str] = [
+            "وضعیت لایهٔ ترکیبی: "
+            + ("فعال" if info.get("enabled") else "غیرفعال (بخش [cloud] تنظیم نشده)"),
+            "آدرس لایهٔ ابری: " + str(info.get("cloud_url") or "—"),
+            "شناسهٔ موتور: " + str(info.get("engine_id") or "—"),
+            "وضعیت ارتباط: " + str(info.get("cloud_state") or "—"),
+            "",
+            "— موتور ویندوز —",
+            "در حال اجرا: " + ("بله" if engine.get("running") else "خیر"),
+            "آخرین Heartbeat: " + self._stamp(info.get("last_heartbeat_at")),
+            "آخرین همگام‌سازی: " + self._stamp(info.get("last_sync_at")),
+            "وظایف موفق: %s | ناموفق: %s"
+            % (engine.get("jobs_done", 0), engine.get("jobs_failed", 0)),
+            "در حال اجرا: %s" % engine.get("running_jobs", 0),
+            "ربات‌های تحت Webhook: "
+            + (", ".join(str(x) for x in info.get("managed_accounts") or []) or "—"),
+            "صف محلی: در انتظار %s | در ارسال %s"
+            % (local.get("pending", 0), local.get("publishing", 0)),
+        ]
+        cloud = info.get("cloud")
+        if isinstance(cloud, dict):
+            remote = cloud.get("engine") or {}
+            queue = cloud.get("queue") or {}
+            lines += [
+                "",
+                "— لایهٔ ابری —",
+                "Worker: " + str((cloud.get("cloud") or {}).get("worker", "—")),
+                "D1: " + str((cloud.get("cloud") or {}).get("d1", "—")),
+                "موتور از دید ابر: " + str(remote.get("state", "—")),
+                "سن آخرین Heartbeat: %s ثانیه" % remote.get("age_seconds", "—"),
+                "صف ابری: در انتظار %s | ناموفق %s"
+                % (queue.get("queued", 0), queue.get("failed", 0)),
+                "ربات‌های ابری:"
+                + (
+                    "".join(
+                        "\n  • @%s (حساب %s) آخرین آپدیت: %s"
+                        % (
+                            bot.get("username") or "—",
+                            bot.get("account_id"),
+                            self._stamp(bot.get("last_update_at")),
+                        )
+                        for bot in cloud.get("bots") or []
+                    )
+                    or " —"
+                ),
+            ]
+            incidents = cloud.get("incidents") or []
+            if incidents:
+                lines += ["", "— آخرین قطعی‌ها —"]
+                for item in incidents[:8]:
+                    lines.append(
+                        "%s | %s | %s"
+                        % (
+                            self._stamp(item.get("at")),
+                            item.get("kind") or "",
+                            item.get("detail") or "",
+                        )
+                    )
+        if info.get("cloud_error"):
+            lines += ["", "خطای لایهٔ ابری: " + str(info["cloud_error"])]
+        if info.get("last_error"):
+            lines += ["آخرین خطای موتور: " + str(info["last_error"])]
+
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", "\n".join(lines))
+        self.text.configure(state="disabled")
+
+    @staticmethod
+    def _stamp(value) -> str:
+        try:
+            import datetime as _dt
+
+            return _dt.datetime.fromtimestamp(float(value)).strftime("%Y-%m-%d %H:%M:%S")
+        except (TypeError, ValueError, OSError):
+            return "—"
 
 
 PAGES: dict[str, type[Page]] = {
     "dashboard": DashboardPage,
+    "infra": InfrastructurePage,
     "subbots": SubBotsPage,
     "onboarding": OnboardingPage,
     "customization": CustomizationPage,
@@ -5044,6 +5592,7 @@ PAGES: dict[str, type[Page]] = {
     "moderation": ModerationPage,
     "helpers": HelpersPage,
     "cooperation": CooperationPage,
+    "cooperation_center": CooperationCenterPage,
     "account_groups": AccountGroupsPage,
     "groups": GroupsPage,
     "errors": ErrorsPage,

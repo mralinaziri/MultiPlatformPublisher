@@ -1,0 +1,14 @@
+{
+  "name": "mpp-hybrid-cloud",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Always-on Cloudflare layer for MultiPlatformPublisher",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "migrate:local": "wrangler d1 migrations apply mpp-hybrid --local",
+    "migrate:remote": "wrangler d1 migrations apply mpp-hybrid --remote"
+  }
+}

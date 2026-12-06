@@ -12,7 +12,7 @@ from .models import Base
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 30
 SCHEMA_NAME = "initial"
 
 
@@ -200,7 +200,48 @@ MIGRATIONS: list[tuple[int, str, callable]] = [
         "hub_unused_about_content",
         lambda conn: _remove_unused_about_content(conn),
     ),
+    (
+        29,
+        "cooperation_module",
+        lambda conn: _cooperation_migration(conn),
+    ),
+    (
+        30,
+        "processed_cloud_jobs",
+        lambda conn: _processed_cloud_jobs(conn),
+    ),
 ]
+
+
+def _processed_cloud_jobs(conn) -> None:
+    """v30: the local idempotency ledger for hybrid (cloud) jobs.
+
+    Purely additive and never read by the forwarder: if the owner never enables
+    the cloud layer the table simply stays empty.
+    """
+    table = Base.metadata.tables.get("processed_cloud_jobs")
+    if table is not None:
+        table.create(conn, checkfirst=True)
+
+
+def _cooperation_migration(conn) -> None:
+    """v29: the cooperation module's own tables.
+
+    Purely additive. The forwarding queue, HELP-2026 helpers and every customer
+    row are untouched; an installation that never opens the section behaves
+    exactly as before. Groups are imported from the owner's existing
+    ``helper_pool`` list on first start, so the module starts with real data.
+    """
+    from ..cooperation import models as coop_models
+
+    for model in coop_models.COOP_MODELS:
+        model.__table__.create(conn, checkfirst=True)
+    conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_coop_tasks_deadline "
+            "ON coop_tasks (status, deadline_at)"
+        )
+    )
 
 
 def _publish_routes_migration(conn) -> None:

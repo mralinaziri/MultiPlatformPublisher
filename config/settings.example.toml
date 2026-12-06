@@ -156,3 +156,16 @@ recheck_retry_cap = 3
 enabled = false
 channel_id = ""
 group_id = ""
+
+[cloud]
+# Always-on Cloudflare layer. Disabled = exactly the previous local behaviour.
+# Secrets come from .env: MPP_ENGINE_SECRET and MPP_CLOUD_ADMIN_TOKEN.
+enabled = false
+base_url = ""
+heartbeat_seconds = 20
+claim_interval_seconds = 3
+claim_batch = 10
+sync_interval_seconds = 300
+request_timeout = 15
+# true = the Worker webhook owns each bot's updates while this PC is off.
+webhook_managed = true

@@ -258,6 +258,29 @@ class CanaryConfig:
 
 
 @dataclass(frozen=True)
+class CloudConfig:
+    """Always-on Cloudflare layer (Worker + D1 + Queues).
+
+    Disabled by default: an installation that never sets these values keeps the
+    exact local-only behaviour it had before. Secrets come from the environment
+    (``MPP_ENGINE_SECRET``, ``MPP_CLOUD_ADMIN_TOKEN``), never from the repo.
+    """
+
+    enabled: bool = False
+    base_url: str = ""
+    engine_secret: str = ""
+    admin_token: str = ""
+    heartbeat_seconds: float = 20.0
+    claim_interval_seconds: float = 3.0
+    claim_batch: int = 10
+    sync_interval_seconds: float = 300.0
+    request_timeout: float = 15.0
+    # Switching a bot to webhook mode is what makes it answer while the PC is
+    # off. Set false to keep long polling for every bot (local-only behaviour).
+    webhook_managed: bool = True
+
+
+@dataclass(frozen=True)
 class AppConfig:
     root: Path
     data_dir: Path
@@ -279,6 +302,7 @@ class AppConfig:
     proxy: ProxyConfig = field(default_factory=ProxyConfig)
     maintenance: MaintenanceConfig = field(default_factory=MaintenanceConfig)
     canary: CanaryConfig = field(default_factory=CanaryConfig)
+    cloud: CloudConfig = field(default_factory=CloudConfig)
 
 
 def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
@@ -321,6 +345,7 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
     log = _section(data, "logging")
     maint = _section(data, "maintenance")
     canary = _section(data, "canary")
+    cloud = _section(data, "cloud")
 
     proxy = ProxyConfig(
         enabled=_as_bool(px.get("enabled"), False),
@@ -484,6 +509,34 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
             enabled=_as_bool(canary.get("enabled"), False),
             channel_id=str(canary.get("channel_id", "") or "").strip(),
             group_id=str(canary.get("group_id", "") or "").strip(),
+        ),
+        cloud=CloudConfig(
+            enabled=_as_bool(cloud.get("enabled"), False),
+            base_url=str(
+                os.environ.get("MPP_CLOUD_URL") or cloud.get("base_url", "") or ""
+            ).strip(),
+            engine_secret=str(
+                os.environ.get("MPP_ENGINE_SECRET")
+                or cloud.get("engine_secret", "")
+                or ""
+            ),
+            admin_token=str(
+                os.environ.get("MPP_CLOUD_ADMIN_TOKEN")
+                or cloud.get("admin_token", "")
+                or ""
+            ),
+            heartbeat_seconds=max(
+                5.0, _as_float(cloud.get("heartbeat_seconds"), 20.0)
+            ),
+            claim_interval_seconds=max(
+                1.0, _as_float(cloud.get("claim_interval_seconds"), 3.0)
+            ),
+            claim_batch=max(1, min(25, _as_int(cloud.get("claim_batch"), 10))),
+            sync_interval_seconds=max(
+                30.0, _as_float(cloud.get("sync_interval_seconds"), 300.0)
+            ),
+            request_timeout=max(3.0, _as_float(cloud.get("request_timeout"), 15.0)),
+            webhook_managed=_as_bool(cloud.get("webhook_managed"), True),
         ),
     )
 

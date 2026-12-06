@@ -1,0 +1,41 @@
+{
+  // MPP Hybrid — always-on Cloudflare layer.
+  // Secrets are NEVER written here. Set them with:
+  //   npx wrangler secret put ENGINE_SHARED_SECRET
+  //   npx wrangler secret put TOKEN_KEY
+  //   npx wrangler secret put ADMIN_TOKEN
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mpp-hybrid",
+  "main": "src/index.js",
+  "compatibility_date": "2026-01-15",
+  "observability": { "enabled": true },
+  "vars": {
+    "ENGINE_STALE_SECONDS": "300",
+    "JOB_LEASE_SECONDS": "120"
+  },
+  "d1_databases": [
+    {
+      "binding": "MPP_DB",
+      "database_name": "mpp-hybrid",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "queues": {
+    "producers": [{ "binding": "QUEUE_JOBS", "queue": "mpp-jobs" }],
+    "consumers": [
+      {
+        "queue": "mpp-jobs",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5,
+        "max_retries": 3,
+        "dead_letter_queue": "mpp-jobs-dlq"
+      }
+    ]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "ENGINE_PRESENCE", "class_name": "EnginePresence" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["EnginePresence"] }],
+  "triggers": { "crons": ["*/5 * * * *"] }
+}
