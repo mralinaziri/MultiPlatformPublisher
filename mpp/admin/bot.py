@@ -10,6 +10,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from ..cooperation import texts as coop_texts
 from ..logging_setup import redact_text
 from ..membership import GATE_MARKUP, GATE_TEXT, MembershipGate
 
@@ -643,21 +644,14 @@ class AdminBot:
 
     async def send_help_us(self, chat_id: int | str,
                            user: dict[str, Any] | None = None) -> None:
-        """The «همکاری با ما» entry: five groups first, the code only at the end.
+        """The «همکاری با ما» entry of the cooperation module.
 
-        Without the helpers service (or a numeric Telegram id there is nothing
-        to assign to) the bot explains the deal and offers the join button; it
-        never hands out the reference code before any work was done.
+        Anyone - with or without a subscription - may volunteer. The first tap
+        shows the five actions; no group link is handed out before the person
+        asks for one.
         """
-        helpers = getattr(self.app, "helpers", None)
-        user = user or {}
-        if helpers is None or not str(user.get("id") or "").strip().isdigit():
-            await self.send(
-                chat_id, HELP_US_INTRO,
-                reply_markup={"inline_keyboard": [[dict(HELP_US_JOIN)]]},
-            )
-            return
-        await self.send_helper_tasks(chat_id, user)
+        text, markup = coop_texts.welcome_view()
+        await self.send(chat_id, text, reply_markup=markup)
 
     async def send_helper_tasks(self, chat_id: int | str, user: dict[str, Any] | None,
                                 *, more: bool = False) -> None:
@@ -723,6 +717,111 @@ class AdminBot:
             await self.send(chat_id, f"ثبت نشد: {exc}")
             return
         text, markup = helper_claim_view(outcome)
+        await self.send(chat_id, text, reply_markup=markup)
+
+    async def _cooperation_action(self, chat_id: int | str,
+                                  user: dict[str, Any], data: str) -> None:
+        """Route the cooperation module's buttons for the manager bot."""
+        service = getattr(self.app, "cooperation", None)
+        if service is None:
+            await self.send(chat_id, "⚙️ سیستم همکاری در دسترس نیست.")
+            return
+        if data in {"co:menu", "co:start:welcome"}:
+            text, markup = coop_texts.welcome_view()
+            await self.send(chat_id, text, reply_markup=markup)
+            return
+        if data == "co:guide":
+            text, markup = coop_texts.guide_view()
+            await self.send(chat_id, text, reply_markup=markup)
+            return
+        if data == "co:contact":
+            text, markup = coop_texts.contact_view()
+            await self.send(chat_id, text, reply_markup=markup)
+            return
+        user_id = str(user.get("id") or "").strip()
+        if not user_id.isdigit():
+            await self.send(chat_id, "برای ثبت همکاری، ربات را از منوی اصلی باز کن.")
+            return
+        if data == "co:history":
+            from ..cooperation.service import CooperationError
+
+            try:
+                rows = await asyncio.to_thread(service.helper_history, user_id)
+            except CooperationError as exc:
+                await self.send(chat_id, f"ثبت نشد: {exc}")
+                return
+            text, markup = coop_texts.history_view(rows)
+            await self.send(chat_id, text, reply_markup=markup)
+            return
+        if data.startswith("co:ok:"):
+            await self._cooperation_done(chat_id, user_id, data.rsplit(":", 1)[-1])
+            return
+        if data in {"co:start", "co:next", "co:tasks"}:
+            username = str(user.get("username") or "")
+            full_name = " ".join(
+                part for part in (user.get("first_name"), user.get("last_name")) if part
+            ).strip()
+            try:
+                outcome = await asyncio.to_thread(
+                    service.request_task, user_id,
+                    next_task=data == "co:next",
+                    username=username, full_name=full_name,
+                    actor="helper",
+                )
+            except ValueError as exc:
+                await self.send(chat_id, f"ثبت نشد: {exc}")
+                return
+            await self._cooperation_reply(chat_id, service, outcome)
+            return
+        text, markup = coop_texts.welcome_view()
+        await self.send(chat_id, text, reply_markup=markup)
+
+    async def _cooperation_reply(self, chat_id: int | str, service,
+                                 outcome: dict[str, Any]) -> None:
+        state = str(outcome.get("state") or "")
+        if state == "task":
+            text, markup = coop_texts.task_view(outcome["task"])
+            await self.send(chat_id, text, reply_markup=markup)
+            return
+        if state == "open":
+            text, markup = coop_texts.waiting_view(outcome["task"])
+            await self.send(chat_id, text, reply_markup=markup)
+            return
+        if state == "cooldown":
+            text, markup = coop_texts.cooldown_view(int(outcome.get("seconds") or 3))
+            await self.send(chat_id, text, reply_markup=markup)
+            return
+        if state == "no_bots":
+            text, markup = coop_texts.no_bots_view()
+            await self.send(chat_id, text, reply_markup=markup)
+            return
+        try:
+            stats = await asyncio.to_thread(service.stats)
+        except Exception:  # noqa: BLE001 - the empty view is still useful
+            stats = {}
+        text, markup = coop_texts.no_task_view(stats)
+        await self.send(chat_id, text, reply_markup=markup)
+
+    async def _cooperation_done(self, chat_id: int | str, user_id: str,
+                                raw_task_id: str) -> None:
+        service = getattr(self.app, "cooperation", None)
+        if service is None:
+            await self.send(chat_id, "⚙️ سیستم همکاری در دسترس نیست.")
+            return
+        try:
+            task_id = int(raw_task_id)
+        except ValueError:
+            await self.send(chat_id, "شناسهٔ وظیفه نامعتبر است.")
+            return
+        try:
+            outcome = await asyncio.to_thread(
+                service.submit_done, user_id, task_id,
+                verifier=self.app.cooperation_verifier,
+            )
+        except ValueError as exc:
+            await self.send(chat_id, f"ثبت نشد: {exc}")
+            return
+        text, markup = coop_texts.result_view(outcome)
         await self.send(chat_id, text, reply_markup=markup)
 
     async def send_home(self, chat_id: int | str) -> None:
@@ -1236,6 +1335,13 @@ class AdminBot:
             if chat_id:
                 await self._helper_done(
                     chat_id, callback.get("from") or {}, data.rsplit(":", 1)[-1]
+                )
+            return
+        if data.startswith("co:"):
+            await self._answer(callback_id, "🤝")
+            if chat_id:
+                await self._cooperation_action(
+                    chat_id, callback.get("from") or {}, data
                 )
             return
         if not self._allowed(user_id):

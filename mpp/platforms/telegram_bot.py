@@ -144,6 +144,15 @@ class TelegramBotAdapter(BaseAdapter):
     #: (larger) timeout explicitly.
     QUICK_TIMEOUT = 12
 
+    def call(self, method: str, fields: dict[str, Any] | None = None,
+             timeout: int | None = None) -> dict[str, Any]:
+        """One plain Bot API call (used by the cooperation verifier).
+
+        The token stays inside this adapter; callers only see the JSON
+        payload, exactly like every other method here.
+        """
+        return self._request(method, fields or {}, timeout=timeout)
+
     def _request(self, method: str, fields: dict[str, Any] | None = None,
                  files: list[tuple[str, str, bytes, str]] | None = None,
                  timeout: int | None = None) -> dict[str, Any]:

@@ -263,7 +263,7 @@ def _help_callback(bot: AdminBot, user_id: int = 2) -> None:
     )
 
 
-def test_help_us_button_shows_promo_code_to_any_user(app):
+def test_help_us_button_opens_the_cooperation_module_for_any_user(app):
     from mpp.admin.bot import HELP_PROMO_CODE
 
     bot, sent = _public_bot(app)
@@ -291,28 +291,32 @@ def test_help_us_button_shows_promo_code_to_any_user(app):
     assert any(b["callback_data"] == "h:help" for b in buttons)
 
     _help_callback(bot)
-    # The owner also gets a "new volunteer" note; the helper's own message is
-    # the one carrying the gift text.
-    promo = next(text for text, _ in sent if "🎁" in text)
-    assert "🎁 یه هدیه کوچیک برای تو!" in promo
-    assert "ممنون که گزینه همکاری با ما رو انتخاب کردی" in promo
-    assert HELP_PROMO_CODE in promo
-    assert "تخفیف ویژه" in promo
-    assert "تماس بگیری یا پیام بدی" in promo
+    # Every chat - buyer or not - enters the cooperation module, and the
+    # reference code is never handed out before any group was completed.
+    welcome = next(text for text, _ in sent if "🤝 همکاری با ما" in text)
+    assert "ربات تلگرام نمی‌تواند ربات دیگری را" in welcome
+    assert HELP_PROMO_CODE not in welcome
+    buttons = [
+        b for row in sent[-1][1]["inline_keyboard"] for b in row
+    ]
+    assert any(b["callback_data"] == "co:start" for b in buttons)
+    assert any(b["callback_data"] == "co:guide" for b in buttons)
+    assert any(b["callback_data"] == "co:contact" for b in buttons)
 
 
-def test_help_us_without_the_helper_service_explains_and_offers_join():
-    # No App, no wallet, no destinations: the bot explains the deal and offers
-    # the join button - the reference code is never given before any work.
+def test_help_us_without_the_helper_service_still_explains_the_deal():
+    # No App at all: the welcome is static and still explains the real limit,
+    # and no group link is promised or handed out.
     from mpp.admin.bot import HELP_PROMO_CODE
 
     bot, sent = _public_bot()
     _help_callback(bot)
     text, markup = sent[-1]
-    assert "همکاری" in text and "۵ گروه" in text
+    assert "همکاری" in text
+    assert "یک گروه" in text
     assert HELP_PROMO_CODE not in text
     buttons = [b for row in (markup or {})["inline_keyboard"] for b in row]
-    assert any(b["callback_data"] == "h:join" for b in buttons)
+    assert any(b["callback_data"] == "co:start" for b in buttons)
 
 
 def test_promo_code_is_a_reference_not_a_coupon(app):
@@ -323,14 +327,11 @@ def test_promo_code_is_a_reference_not_a_coupon(app):
     assert HELP_US_TEXT.endswith("ممنون از اعتمادت و همراهیت ❤️")
     assert "درصد" not in HELP_US_TEXT and "درصدی" not in HELP_US_TEXT
 
-    bot, sent = _public_bot(app)
-    _help_callback(bot)
-    _help_callback(bot)
-    # No eligible group is left, so the flow ends with the code every time.
-    finals = [text for text, _ in sent if "🎁" in text]
-    assert len(finals) == 2
-    assert finals[0] == finals[1] == helper_finished_text()
-    assert HELP_US_TEXT in finals[0]
+    # The legacy HELP-2026 reward text is documentation now: the cooperation
+    # module hands out work, and only a completed group earns the code.
+    assert HELP_US_TEXT.startswith("🎁")
+    assert HELP_PROMO_CODE in HELP_US_TEXT
+    assert HELP_PROMO_CODE in helper_finished_text()
 
 
 def test_help_us_reward_leaves_destination_data_untouched(app):
@@ -530,7 +531,9 @@ def test_verified_five_hands_out_the_next_five_and_then_the_code(app):
 
     bot, sent = _public_bot(app)
     bot._answer = lambda *_: asyncio.sleep(0)  # type: ignore[method-assign]
-    _press(bot, 424242, "h:help")
+    # h:help now opens the cooperation module; the legacy HELP-2026 batch
+    # queue is still reachable from its own button, so this test keeps using it.
+    _press(bot, 424242, "h:join")
 
     helper = app.helpers.list_helpers()[0]
     first = app.helpers.open_tasks(helper["id"])
@@ -575,7 +578,7 @@ def test_a_missing_bot_keeps_the_task_open_and_gets_no_new_batch(app):
 
     bot, sent = _public_bot(app)
     bot._answer = lambda *_: asyncio.sleep(0)  # type: ignore[method-assign]
-    _press(bot, 515151, "h:help")
+    _press(bot, 515151, "h:join")
 
     helper = app.helpers.list_helpers()[0]
     tasks = app.helpers.open_tasks(helper["id"])

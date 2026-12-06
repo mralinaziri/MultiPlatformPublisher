@@ -72,10 +72,10 @@ def test_start_shows_the_help_button_and_the_intro_leads_to_signup(app):
 
     sent.clear()
     handle_update(config, _callback(42, "sb:help-us"), call)
-    # The cooperation deal comes first; the code only after the groups are done.
+    # The cooperation module's five actions; no code before the work is done.
     assert "همکاری" in sent[-1]["text"]
     assert "HELP-2026" not in sent[-1]["text"]
-    assert "h:join" in json.dumps(sent[-1]["reply_markup"], ensure_ascii=False)
+    assert "co:start" in json.dumps(sent[-1]["reply_markup"], ensure_ascii=False)
 
 
 def test_joining_hands_out_that_bot_s_groups_and_done_marks_the_claim(app):
