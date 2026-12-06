@@ -55,13 +55,14 @@
 ```text
 Branch: main
 Working tree: clean (هیچ فایل modified یا untracked ندارد)
-HEAD = origin/main = 7ff851c  (پیش از commit این به‌روزرسانی حافظه)
+HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی حافظه)
 ```
 
-**تفسیر:** کار commit‌نشدهٔ قبلی (هاب + ۱۲ فایل) در سه Commit منطقی منتشر شد:
-`c34ea9a` (تونل/xhttp)، `ac525ee` (هاب)، `8c93d91` (conftest). `reports/` همچنان فقط
-روی دیسک است و با `.gitignore` بیرون از Git می‌ماند، چون نام گروه‌های واقعی و
-`chat_id` دارد.
+**تفسیر:** دو کار commit‌نشده در دو Commit جدا منتشر شد (به تصمیم مالک):
+`5568e24` ماژول همکاری/HELP + تست‌هایش، و `b7a60a0` لایهٔ Hybrid (Worker + D1 + صف +
+موتور ویندوز + پنل زیرساخت + حافظهٔ پروژه). برخی هانک‌های سیم‌کشی همکاری (app/CLI/پنل)
+و `tests/test_cooperation_module.py` در Commit دوم افتادند چون همان فایل‌ها با Hybrid
+قاطی بودند. `reports/` همچنان فقط روی دیسک است و با `.gitignore` بیرون از Git می‌ماند.
 
 ## ۴. وضعیت لایهٔ امنیت انتشار (تازه اضافه‌شده در این تاریخ)
 
