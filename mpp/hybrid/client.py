@@ -15,6 +15,10 @@ log = logging.getLogger(__name__)
 # Tests inject one so the suite never opens a socket.
 Transport = Callable[[str, str, bytes, dict[str, str]], dict[str, Any]]
 
+# Cloudflare's edge answers the default urllib user agent with HTTP 403
+# (error 1010), so every call identifies itself explicitly.
+USER_AGENT = "MPP-Hybrid/3.0 (+windows-engine)"
+
 
 class CloudClientError(RuntimeError):
     """The cloud layer answered with an error or was unreachable."""
@@ -45,6 +49,7 @@ class CloudClient:
     ) -> dict[str, Any]:
         if not self.base_url:
             raise CloudClientError("cloud base_url is not configured")
+        headers = {"user-agent": USER_AGENT, **headers}
         request = urllib.request.Request(
             f"{self.base_url}{path}", data=body, headers=headers, method=method
         )
@@ -117,10 +122,23 @@ class CloudClient:
         send = self.transport or self._http
         return send("GET", "/health", b"", {"content-type": "application/json"})
 
-    def infra(self, *, transport: Transport | None = None) -> dict[str, Any]:
-        headers = {
+    def _admin_headers(self) -> dict[str, str]:
+        return {
             "content-type": "application/json",
+            "user-agent": USER_AGENT,
             "authorization": f"Bearer {self.admin_token}",
         }
+
+    def infra(self, *, transport: Transport | None = None) -> dict[str, Any]:
         send = transport or self.transport or self._http
-        return send("GET", "/api/infra", b"", headers)
+        return send("GET", "/api/infra", b"", self._admin_headers())
+
+    def admin_post(
+        self, path: str, payload: dict[str, Any], *, transport: Transport | None = None
+    ) -> dict[str, Any]:
+        """Owner-only POST (e.g. registering the webhooks from the cloud side)."""
+        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
+            "utf-8"
+        )
+        send = transport or self.transport or self._http
+        return send("POST", path, body, self._admin_headers())

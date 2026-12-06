@@ -120,3 +120,8 @@ config/*.secret.*
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Cloudflare Workers local tooling
+cloud/node_modules/
+cloud/.wrangler/
+cloud/package-lock.json

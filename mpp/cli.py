@@ -3623,6 +3623,11 @@ def _register_console_commands(sub, _jsonable) -> None:
     cloud_webhooks.add_argument(
         "--delete", action="store_true", help="return to local long polling"
     )
+    cloud_webhooks.add_argument(
+        "--remote",
+        action="store_true",
+        help="let Cloudflare register them (works while the tunnel is down)",
+    )
     cloud_webhooks.set_defaults(func=cmd_cloud_webhooks)
     cloud_check = _jsonable(
         cloud_sub.add_parser("check", help="probe the Worker /health endpoint")
@@ -3668,7 +3673,9 @@ def cmd_cloud_webhooks(args, config: AppConfig) -> int:
         if not app.hybrid.enabled:
             print("cloud layer is disabled: set [cloud] enabled/url/engine_secret")
             return 2
-        if args.delete:
+        if args.remote:
+            result = app.hybrid.set_webhooks_via_cloud(enabled=not args.delete)
+        elif args.delete:
             result = app.hybrid.clear_webhooks()
         else:
             app.hybrid.sync()

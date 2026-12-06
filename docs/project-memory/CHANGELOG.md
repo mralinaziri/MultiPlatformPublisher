@@ -69,8 +69,22 @@
 - همگام‌سازی مشتریان با digest تا بودجهٔ نوشتن D1 پلن رایگان نسوزد (K-048).
 - **تست:** `node --test cloud/test/*.test.mjs` → **۱۰ passed** (D1 واقعی روی
   `node:sqlite`، Bot API جعلی). `pytest tests/test_hybrid.py tests/test_hybrid_engine.py`
-  → **۱۲ passed**. `ruff check mpp tests` سبز. **منتشر نشده و با تلگرام واقعی تست نشده**
-  → T-016/T-017 و K-050.
+  → **۱۲ passed**. `ruff check mpp tests` سبز.
+
+### Deployed — ۲۰۲۶-۱۲-۰۶
+
+- **Worker روی حساب مالک منتشر شد:** `https://mpp-hybrid.alinaziri1381.workers.dev`؛
+  D1 `mpp-hybrid` (region EEUR)، صف‌های `mpp-jobs`/`mpp-jobs-dlq`، Cron `*/5`،
+  Secretهای `ENGINE_SHARED_SECRET`/`TOKEN_KEY`/`ADMIN_TOKEN`. `/health` → `ok`.
+- **`POST /api/webhooks` (فقط مالک):** ثبت/حذف وب‌هوک همهٔ ربات‌ها با توکن رمز‌شده
+  از سمت Cloudflare، برای وقتی تونل محلی یا کامپیوتر در دسترس نیست.
+  دستور: `mpp cloud webhooks --remote [--delete]`. تست Node: ۱۱ passed.
+- **رفع مسیر Bot API پشت DNS فیلترشده:** `telegram.proxy_url` حالا `socks5h://`
+  می‌سازد تا نام میزبان در تونل حل شود (قبلاً DNS محلی، `api.telegram.org` را
+  به ۱۰.۱۰.۳۴.۳۵ می‌داد و TLS با EOF می‌شکست). `CloudClient` هم User-Agent
+  صریح می‌فرستد (Cloudflare به UA پیش‌فرض پایتون ۴۰۳/۱۰۱۰ می‌داد).
+- **نتیجهٔ واقعی:** برای ۶ ربات وب‌هوک ثبت شد و تلگرام آپدیت‌ها را به Worker رساند
+  (`last_update_id` پر شد؛ backlog صف ۳۷). اجرای Job با موتور هنوز آزموده نشده (T-017).
 
 ## [Unreleased] — ۲۰۲۶-۱۲-۰۵
 

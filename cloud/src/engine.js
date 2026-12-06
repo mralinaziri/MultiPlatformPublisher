@@ -295,11 +295,12 @@ export async function sync(request, env) {
     [],
     "n",
   );
+  const live = await engineState(env, now);
   return json({
     ok: true,
     bots: answer,
     pending_jobs: pending || 0,
-    engine_state: "online",
+    engine_state: live.state,
     synced_at: now,
   });
 }

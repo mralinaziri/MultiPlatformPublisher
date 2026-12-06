@@ -2,6 +2,7 @@ import { all, json, nowSeconds, row, run, unauthorized } from "./db.js";
 import { timingEqual, verifyAdminRequest } from "./crypto.js";
 import * as engineApi from "./engine.js";
 import { handleTelegramUpdate } from "./light.js";
+import { applyWebhooks } from "./webhooks.js";
 
 const WEBHOOK_PATH = /^\/tg\/([a-f0-9]{8,64})\/webhook$/;
 
@@ -21,6 +22,12 @@ export default {
     if (url.pathname === "/api/infra") {
       if (!verifyAdminRequest(request, env)) return unauthorized("admin token required");
       return infra(env);
+    }
+
+    if (url.pathname === "/api/webhooks") {
+      if (!verifyAdminRequest(request, env)) return unauthorized("admin token required");
+      if (request.method !== "POST") return json({ ok: false, error: "POST only" }, 405);
+      return applyWebhooks(env, request);
     }
 
     if (url.pathname.startsWith("/engine/")) {

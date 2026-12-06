@@ -259,6 +259,45 @@ test("claim leases a job once and result is idempotent", async () => {
   assert.equal(again.state, "done");
 });
 
+test("the owner can register every webhook from the cloud side", async () => {
+  const env = makeEnv();
+  await syncEngine(env);
+  const telegram = fakeTelegram();
+  try {
+    const denied = await worker.fetch(
+      new Request("https://hybrid.test/api/webhooks", {
+        method: "POST",
+        body: JSON.stringify({ enabled: true }),
+      }),
+      env,
+      makeCtx(),
+    );
+    assert.equal(denied.status, 401);
+
+    const response = await worker.fetch(
+      new Request("https://hybrid.test/api/webhooks", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer admin-token-for-tests",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ enabled: true }),
+      }),
+      env,
+      makeCtx(),
+    );
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.results[0].ok, true);
+    assert.match(body.results[0].url, /\/tg\/[a-f0-9]+\/webhook$/);
+    const call = telegram.calls[0];
+    assert.match(call.url, /\/setWebhook$/);
+    assert.equal(call.body.secret_token.length > 10, true);
+  } finally {
+    telegram.restore();
+  }
+});
+
 test("infra API needs the owner token and reports the engine state", async () => {
   const env = makeEnv();
   await syncEngine(env);

@@ -22,8 +22,8 @@
 | T-013 | Heartbeat + پنجرهٔ Online/Stale/Offline | ایجنت | `engineState` + Cron + DO؛ تست `/api/infra` | `TESTED` (محلی) |
 | T-014 | آینهٔ اشتراک/پلن/مشتری در Cloud با مرز دادهٔ حساس | ایجنت | تست: `token_enc` رمز است؛ هیچ Session در اسکیما نیست | `TESTED` (محلی) |
 | T-015 | بازیابی Job پس از روشن شدن کامپیوتر | ایجنت | تست واحد: job نیمه‌تمام → `unknown_result` بدون اجرای دوباره | `TESTED` (واحد) |
-| T-016 | انتشار واقعی Worker روی حساب Cloudflare + `wrangler dev` | مالک+ایجنت | `deploy` موفق + `/health` سبز + خطاهای پنل صفر | باز |
-| T-017 | تست وب‌هوک واقعی تلگرام با کامپیوتر خاموش | مالک+ایجنت | `/start` و یک رسید در حالت Offline پاسخ/صف شود | باز |
+| T-016 | انتشار واقعی Worker روی حساب Cloudflare + `wrangler dev` | مالک+ایجنت | `deploy` موفق + `/health` سبز + خطاهای پنل صفر | `DEPLOYED` (۲۰۲۶-۱۲-۰۶) — `https://mpp-hybrid.alinaziri1381.workers.dev`، D1 `mpp-hybrid` + صف `mpp-jobs`/`mpp-jobs-dlq` + Cron `*/5`؛ `/health` → `{"ok":true,"d1":"ok"}`؛ `wrangler dev` اجرا نشد |
+| T-017 | تست وب‌هوک واقعی تلگرام با کامپیوتر خاموش | مالک+ایجنت | `/start` و یک رسید در حالت Offline پاسخ/صف شود | `PARTIAL` (۲۰۲۶-۱۲-۰۶) — برای ۶ ربات وب‌هوک ثبت شد و تلگرام واقعی آپدیت‌ها را به Worker می‌رساند (`last_update_id` پر شد، backlog صف ۳۷)؛ پاسخ `/plans` و اجرای Job پس از روشن شدن هنوز دیده نشده |
 | T-018 | هم‌ارزی لبه با موتور: MembershipGate و دستیار AI در Cloud یا پیام صریح «در صف» | ایجنت | تصمیم مالک؛ فعلاً پیام «در صف» (K-049) | باز |
 
 ## ج. تثبیت هاب برند

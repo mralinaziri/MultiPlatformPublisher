@@ -330,6 +330,23 @@ class HybridService:
             ),
         )
 
+    @staticmethod
+    def _call_with_retry(adapter, method: str, fields: dict[str, Any]) -> Any:
+        """A freshly started tunnel can drop the first TLS handshake.
+
+        Registering a webhook is idempotent, so a short bounded retry is safe
+        and avoids leaving a bot on local polling after a transient EOF.
+        """
+        last: Exception | None = None
+        for attempt in range(3):
+            try:
+                return adapter.call(method, fields)
+            except Exception as exc:  # noqa: BLE001 - retried below
+                last = exc
+                time.sleep(1.5 * (attempt + 1))
+        assert last is not None
+        raise last
+
     def _apply_webhooks(self, bots: list[dict[str, Any]]) -> None:
         managed: set[int] = set()
         for item in bots:
@@ -346,16 +363,14 @@ class HybridService:
             adapter = self._adapter(account_id)
             if adapter is None:
                 continue
+            fields = {
+                "url": url,
+                "secret_token": secret,
+                "allowed_updates": WEBHOOK_ALLOWED,
+                "drop_pending_updates": False,
+            }
             try:
-                adapter.call(
-                    "setWebhook",
-                    {
-                        "url": url,
-                        "secret_token": secret,
-                        "allowed_updates": WEBHOOK_ALLOWED,
-                        "drop_pending_updates": False,
-                    },
-                )
+                self._call_with_retry(adapter, "setWebhook", fields)
             except Exception as exc:  # noqa: BLE001 - stays on local polling
                 log.warning(
                     "could not set the webhook for bot #%s (%s); local polling "
@@ -385,6 +400,30 @@ class HybridService:
 
         self._managed = managed
         self._save_managed()
+
+    def set_webhooks_via_cloud(self, enabled: bool = True) -> dict[str, Any]:
+        """Let Cloudflare register the webhooks with the encrypted tokens.
+
+        This is the bootstrap path: the local tunnel may be down or the PC off,
+        but the Worker can still reach api.telegram.org. Without it, a broken
+        tunnel would also make the always-on layer impossible to switch on.
+        """
+        if not (self.enabled and self.client is not None and self.config.admin_token):
+            return {
+                "ok": False,
+                "reason": "cloud layer or admin token is not configured",
+            }
+        answer = self.client.admin_post("/api/webhooks", {"enabled": enabled})
+        if enabled:
+            self._managed = {
+                int(item.get("account_id") or 0)
+                for item in answer.get("results") or []
+                if item.get("ok")
+            }
+        else:
+            self._managed = set()
+        self._save_managed()
+        return answer
 
     def clear_webhooks(self) -> dict[str, Any]:
         """Owner-initiated return to fully local long polling."""

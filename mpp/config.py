@@ -184,7 +184,11 @@ def telegram_proxy_url(proxy: ProxyConfig) -> str:
     if not proxy.enabled or not proxy.host:
         return ""
     if proxy.kind == "socks5":
-        return f"socks5://{proxy.host}:{int(proxy.socks_port)}"
+        # "socks5h" = the proxy resolves the hostname. A local resolver behind
+        # censorship answers api.telegram.org with a poisoned 10.x address, so
+        # resolving here (plain socks5://) sends TLS to the wrong host and the
+        # tunnel fails with an SSL EOF.
+        return f"socks5h://{proxy.host}:{int(proxy.socks_port)}"
     if proxy.kind == "http":
         return f"http://{proxy.host}:{int(proxy.http_port)}"
     return ""

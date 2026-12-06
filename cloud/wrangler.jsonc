@@ -17,7 +17,7 @@
     {
       "binding": "MPP_DB",
       "database_name": "mpp-hybrid",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "a0785d03-0320-431d-852a-50f68d981a7b",
       "migrations_dir": "migrations"
     }
   ],
