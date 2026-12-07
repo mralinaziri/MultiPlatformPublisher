@@ -126,6 +126,55 @@ test("webhook /start is answered at the edge without the engine", async () => {
   }
 });
 
+test("manager bot /start reaches the engine instead of a bare greeting", async () => {
+  // The manager bot has no brand config in D1: its hub menu is built from the
+  // desktop database, so answering /start at the edge lost the whole menu.
+  const env = makeEnv();
+  const synced = await worker.fetch(
+    await signedRequest(env, "/engine/sync", {
+      bots: [
+        {
+          account_id: 2,
+          username: "manager-bot",
+          token: "123:ABC",
+          enabled: true,
+          config: {},
+        },
+      ],
+    }),
+    env,
+    makeCtx(),
+  ).then((response) => response.json());
+  const bot = synced.bots[0];
+  const telegram = fakeTelegram();
+  try {
+    const ctx = makeCtx();
+    const response = await worker.fetch(
+      await webhookRequest(env, bot.bot_key, bot.secret_token, {
+        update_id: 11,
+        message: {
+          message_id: 2,
+          from: { id: 248157325, first_name: "Ali" },
+          chat: { id: 248157325, type: "private" },
+          text: "/start",
+        },
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(response.status, 200);
+    await Promise.all(ctx.waits);
+    assert.ok(!telegram.sentTexts().some((item) => /سلام/.test(item.body.text)));
+    const job = await env.MPP_DB.prepare(
+      "SELECT kind, account_id FROM jobs WHERE kind='bot_update' LIMIT 1",
+    ).first();
+    assert.equal(job.kind, "bot_update");
+    assert.equal(job.account_id, 2);
+  } finally {
+    telegram.restore();
+  }
+});
+
 test("webhook with a wrong secret is refused", async () => {
   const env = makeEnv();
   const synced = await syncEngine(env);

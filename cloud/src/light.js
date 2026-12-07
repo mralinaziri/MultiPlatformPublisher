@@ -348,10 +348,16 @@ export async function handleTelegramUpdate(env, bot, update, engineOnline) {
   const command = text.startsWith("/") ? text.split(/[\s@]/)[0].toLowerCase() : "";
 
   if (command === "/start") {
+    // Only a sub-bot with a stored brand menu can be greeted here. The manager
+    // bot's hub (resume, orders, exam helper) is rendered from the desktop
+    // database, so its /start must reach the engine: answering it at the edge
+    // sent a bare «سلام!» with no buttons at all.
     const keyboard = mainKeyboard(config);
-    const welcome = stripHtml(config.welcome || config.title || "سلام!");
-    await sendText(env, bot, chatId, welcome, keyboard);
-    return { handled: true };
+    if (keyboard) {
+      const welcome = stripHtml(config.welcome || config.title || "سلام!");
+      await sendText(env, bot, chatId, welcome, keyboard);
+      return { handled: true };
+    }
   }
   if (command === "/plans" || command === "/tariff" || command === "/buy") {
     const view = await plansView(env);
