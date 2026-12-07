@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -9,6 +10,7 @@ from ..customers.gate import gate_sql
 from ..database.clock import utcnow
 from ..database.models import (
     Account,
+    AuditLog,
     Delivery,
     Destination,
     PublicationJob,
@@ -266,6 +268,111 @@ class QueueManager:
                 )
             session.commit()
         return expired
+
+    def stop_stale_pending(
+        self,
+        cutoff: datetime,
+        *,
+        reason: str = "stale_cleanup",
+        dry_run: bool = True,
+    ) -> dict:
+        """Stop ``pending`` deliveries created before ``cutoff``.
+
+        Quarantine, not deletion: the row keeps its audit trail and only moves
+        along the allowed transition ``pending -> stopped``. Every affected job
+        gets one ``audit_logs`` entry; a job left with no pending delivery is
+        finalized through the normal state machine. ``reason`` is stored in the
+        audit detail and in ``last_error_text`` so a later reviewer can tell a
+        stale sweep from a real failure.
+        """
+        now = utcnow()
+        with self.db.session() as session:
+            rows = (
+                session.query(Delivery.id, Delivery.job_id)
+                .filter(
+                    Delivery.status == "pending",
+                    Delivery.created_at < cutoff,
+                )
+                .order_by(Delivery.job_id.asc(), Delivery.id.asc())
+                .all()
+            )
+            by_job: dict[int, list[int]] = {}
+            for delivery_id, job_id in rows:
+                by_job.setdefault(int(job_id), []).append(int(delivery_id))
+
+            if dry_run:
+                return {
+                    "dry_run": True,
+                    "cutoff": cutoff.isoformat(timespec="seconds"),
+                    "reason": reason,
+                    "jobs": len(by_job),
+                    "deliveries": len(rows),
+                    "by_job": [
+                        {"job_id": job_id, "deliveries": len(ids)}
+                        for job_id, ids in by_job.items()
+                    ],
+                }
+
+            stopped = 0
+            finalized: list[int] = []
+            for job_id, delivery_ids in by_job.items():
+                updated = (
+                    session.query(Delivery)
+                    .filter(
+                        Delivery.id.in_(delivery_ids),
+                        Delivery.status == "pending",
+                    )
+                    .update(
+                        {
+                            Delivery.status: "stopped",
+                            Delivery.last_error_code: "STALE_PENDING",
+                            Delivery.last_error_text: (
+                                f"pending at cutoff {cutoff.isoformat(timespec='seconds')} "
+                                f"({reason})"
+                            ),
+                            Delivery.updated_at: now,
+                        },
+                        synchronize_session=False,
+                    )
+                )
+                stopped += int(updated or 0)
+                session.add(
+                    AuditLog(
+                        actor="manager",
+                        action="stop_stale_pending",
+                        target_type="job",
+                        target_id=str(job_id),
+                        detail_json=json.dumps(
+                            {
+                                "deliveries": int(updated or 0),
+                                "reason": reason,
+                                "cutoff": cutoff.isoformat(timespec="seconds"),
+                            },
+                            ensure_ascii=False,
+                        ),
+                    )
+                )
+                remaining = (
+                    session.query(func.count(Delivery.id))
+                    .filter(
+                        Delivery.job_id == job_id,
+                        Delivery.status.in_(["pending", "publishing"]),
+                    )
+                    .scalar()
+                )
+                if not remaining:
+                    self._finalize_job(session, job_id)
+                    finalized.append(job_id)
+            session.commit()
+
+        return {
+            "dry_run": False,
+            "cutoff": cutoff.isoformat(timespec="seconds"),
+            "reason": reason,
+            "jobs": len(by_job),
+            "deliveries": stopped,
+            "finalized_jobs": finalized,
+        }
 
     def stats(self) -> dict:
         with self.db.session() as session:

@@ -1917,6 +1917,29 @@ def cmd_prune(args, config: AppConfig) -> int:
     return 0
 
 
+def cmd_stop_stale(args, config: AppConfig) -> int:
+    """Quarantine pending deliveries created before the cutoff."""
+    from datetime import timedelta
+
+    from .database.clock import utcnow
+
+    app = App(config)
+    try:
+        hours = max(0.0, float(getattr(args, "older_than_hours", 24.0)))
+        cutoff = utcnow() - timedelta(hours=hours)
+        report = app.queue.stop_stale_pending(
+            cutoff,
+            reason=str(getattr(args, "reason", "stale_cleanup")),
+            dry_run=not bool(getattr(args, "apply", False)),
+        )
+    finally:
+        app.close()
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if report["dry_run"]:
+        print("dry run: nothing was stopped. Re-run with --apply to apply.")
+    return 0
+
+
 def cmd_recheck_review(args, config: AppConfig) -> int:
     """Re-ask the platform for parked membership/permission deliveries."""
     app = App(config)
@@ -2880,6 +2903,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="hard ceiling for one pass (0 = delete nothing)",
     )
     prune.set_defaults(func=cmd_prune)
+
+    stale = sub.add_parser(
+        "stop-stale",
+        help="stop pending deliveries older than N hours (dry-run by default)",
+    )
+    stale.add_argument("--older-than-hours", type=float, default=24.0)
+    stale.add_argument("--reason", default="stale_cleanup")
+    stale.add_argument("--apply", action="store_true", help="apply the stop (default: dry run)")
+    stale.set_defaults(func=cmd_stop_stale)
 
     recheck = sub.add_parser(
         "recheck-review",
