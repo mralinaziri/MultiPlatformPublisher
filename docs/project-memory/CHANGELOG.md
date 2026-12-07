@@ -7,6 +7,24 @@
 
 ## [Unreleased] — ۲۰۲۶-۱۲-۰۷
 
+### Ops — پاک‌سازی صف با بکاپ و روشن‌شدن دوبارهٔ ارسال
+
+- با دستور مالک: **بکاپ رمزنگاری‌شده** پیش از تغییر (`mpp backup --kind pre-queue-clean`)
+  ساخته شد: `data/backups/mpp-20261207-101547-pre-queue-clean.enc` (۵٫۳MB، sha256 در خروجی دستور).
+- در یک تراکنش، ۲۵ تحویل از پست‌های قبل از ۵ دسامبر و ۴۴ تحویل مقصد `mock`
+  (۱۰ مورد هم‌پوشان) جمعاً **۵۹ تحویل** به وضعیت قابل‌بازگشت `stopped` رفتند
+  (`STALE_CONTENT` / `MOCK_DESTINATION`)، Jobهایشان هم مطابق قاعدهٔ `_finalize_job`
+  نهایی شدند. `pending` از ۳۹۷۹ به ۳۹۲۸ رسید.
+- سپس `mpp resume` اجرا شد؛ `forwarding_paused=false`، `first_run_armed=true` و
+  scheduler دوباره claim می‌کند (لاگ: pacing ۳۰s و تحویل ۱۳۲۱ به بعد).
+- **تست واقعی ربات:** آپدیت ساختگی `/panel` با توکن/سکرت واقعی ربات از مسیر
+  `/tg/<bot_key>/webhook` به Worker فرستاده شد (`http=200`)، و موتور آن را در
+  `processed_cloud_jobs` با `state=done` و `result={"account_id": 2, "route": "admin"}`
+  ثبت کرد — یعنی دستورهای ربات مدیر حالا به پنل می‌رسند.
+- **مانع باقی‌مانده:** هر تحویل با `PERMISSION_DENIED` به `needs_manager_review` می‌رود؛
+  `check-access` برای حساب‌های ۲ و ۳ روی یک مقصد نمونه `unknown` است و همهٔ ۱۴۲ مقصد
+  `unverified` — ربات در گروه‌های مقصد ادمین نیست (K-061).
+
 ### Fixed — دستورهای ربات مدیر از مسیر ابری بی‌پاسخ می‌ماندند
 
 - مالک گزارش داد `/panel`، `/menu`، `/review` و `/setup` در ربات مدیر پاسخ نمی‌دهند.

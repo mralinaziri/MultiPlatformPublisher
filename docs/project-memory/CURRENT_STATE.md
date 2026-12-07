@@ -156,6 +156,8 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 | مقصد `mock` | ۴۳ تحویل به مقصد شمارهٔ ۱ (`platform=mock`) که هرگز منتشر نمی‌شود |
 | `expires_at` در Jobها | هیچ‌کدام ست نشده → هیچ محتوایی خودکار منقضی نمی‌شود |
 | ترتیب claim | `priority DESC, job.created_at ASC` → قدیمی‌ترین محتوا اول |
-| وضعیت فعلی | `mpp pause` اجرا شد؛ `forwarding_paused=true`، `first_run_armed=true`، `global_stop=false`؛ لاگ ۱۳:۲۲: «publication is paused» |
+| پاک‌سازی (۱۳:۴۵) | بکاپ `mpp-20261207-101547-pre-queue-clean.enc`؛ ۵۹ تحویل به `stopped` (۲۵ قدیمی + ۴۴ mock با ۱۰ هم‌پوشانی)؛ دیگر هیچ `pending` قدیمی یا `mock` نمانده |
+| وضعیت فعلی | `mpp resume` اجرا شد (`forwarding_paused=false`, `first_run_armed=true`)؛ تحویل‌ها claim می‌شوند ولی همه با `PERMISSION_DENIED` به `needs_manager_review` می‌روند → K-061 |
+| وضعیت صف | `pending=3928`، `stopped=59`، `expired_in_review=1285`، `needs_manager_review=6` |
 
 **تأیید نشده:** پنجرهٔ گرافیکی Studio با چشم دیده نشده (فقط پروسه، لاگ و heartbeat)؛ هیچ Job سنگینی با کامپیوتر **خاموش** اجرا نشده؛ تست خرید واقعی (T-050) و T-017 همچنان باز است.
