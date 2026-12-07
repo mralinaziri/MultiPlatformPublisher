@@ -551,3 +551,65 @@ def test_watcher_feed_is_stored_once_and_sent_only_to_discount_subscribers(app):
     # Opting out of the general hub notices does not silence discounts.
     app.hub.set_notifications(CUSTOMER_ID, False)
     assert asyncio.run(bot.hub.notify_discounts(new)) == 1
+
+
+# -------------------------------------------- 8) the exam helper (row four)
+
+
+def test_exam_buy_shows_the_four_amounts_and_the_owner_card(app):
+    """«خرید اشتراک»: four top-up amounts, then one card and a receipt wait."""
+    app.payments.save_settings(card_number="6104337380460277", card_owner="علی نظیری")
+    bot, recorder = _bot(app)
+
+    asyncio.run(bot.hub.handle_callback(_callback("hub:exam:buy", CUSTOMER_ID)))
+    markup = recorder.markup_text(CUSTOMER_ID)
+    for amount in ("250,000", "500,000", "750,000", "1,000,000"):
+        assert amount in markup, amount
+
+    asyncio.run(bot.hub.handle_callback(_callback("hub:exam:amt:500000", CUSTOMER_ID)))
+    text = recorder.texts[-1]
+    assert "500,000" in text
+    assert app.payments.settings()["card_number_fa"] in text
+    assert "علی نظیری" in text
+    # The next picture from this chat is the receipt of that amount.
+    draft = app.hub.draft(CUSTOMER_ID)
+    assert draft["step"] == "exam:receipt"
+    assert draft["data"]["amount"] == 500000
+
+
+def test_exam_apk_asks_for_name_and_grade_then_tells_the_owner(app):
+    bot, recorder = _bot(app)
+
+    asyncio.run(bot.hub.handle_callback(_callback("hub:exam:apk", CUSTOMER_ID)))
+    assert "نام و نام خانوادگی" in recorder.texts[-1]
+
+    asyncio.run(bot.handle_update({"message": _message("رضا محمدی", CUSTOMER_ID)}))
+    assert "مقطع تحصیلی" in recorder.texts[-1]
+
+    asyncio.run(bot.handle_update({"message": _message("دوازدهم", CUSTOMER_ID)}))
+    owner_text = "\n".join(recorder.to(ADMIN_ID))
+    assert "رضا محمدی" in owner_text
+    assert "دوازدهم" in owner_text
+    assert "APK" in owner_text
+    assert app.hub.draft(CUSTOMER_ID) is None
+    assert "منتظر" in recorder.to(CUSTOMER_ID)[-1] or "فرستاده" in recorder.to(CUSTOMER_ID)[-1]
+
+
+def test_exam_receipt_photo_reaches_the_owner(app):
+    app.payments.save_settings(card_number="6104337380460277", card_owner="علی نظیری")
+    bot, recorder = _bot(app)
+    asyncio.run(bot.hub.handle_callback(_callback("hub:exam:amt:250000", CUSTOMER_ID)))
+
+    photo = {
+        "message": {
+            "chat": {"id": CUSTOMER_ID},
+            "from": {"id": CUSTOMER_ID, "first_name": "تست", "username": "user2"},
+            "message_id": 12,
+            "photo": [{"file_id": "file-1", "file_unique_id": "uniq-1"}],
+        }
+    }
+    asyncio.run(bot.handle_update(photo))
+    captions = [text for chat, text in recorder.sent if chat == ADMIN_ID]
+    assert any("رسید شارژ امتحان یار" in text and "250,000" in text for text in captions)
+    assert app.hub.draft(CUSTOMER_ID) is None
+    assert "رسید دریافت شد" in recorder.to(CUSTOMER_ID)[-1]

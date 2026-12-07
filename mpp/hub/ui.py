@@ -86,8 +86,17 @@ ADMIN_BACK = ("⬅️ بازگشت", "hub:adm")
 ORDERS_BACK = ("📋 سفارش‌های من", "hub:orders")
 
 # Steps that accept a file: an order attachment, a portfolio cover, a product
-# image, or a file the owner sends to a customer.
-PHOTO_STEPS = ("admin:portfolio:cover:", "admin:product:image:", "admin:file:")
+# image, a payment receipt for the exam helper, or the file the owner sends.
+PHOTO_STEPS = (
+    "admin:portfolio:cover:", "admin:product:image:", "admin:file:",
+    "exam:receipt",
+)
+
+# The exam helper's two doors: a top-up (four amounts) and the APK request.
+EXAM_AMOUNTS: tuple[int, ...] = (250_000, 500_000, 750_000, 1_000_000)
+EXAM_PAY_STEP = "exam:receipt"
+EXAM_NAME_STEP = "exam:name"
+EXAM_GRADE_STEP = "exam:grade"
 
 CONTENT_LABELS: dict[str, str] = {
     "brand_name": "نام برند",
@@ -991,8 +1000,223 @@ class HubUI:
         rows: list[list[dict[str, Any]]] = []
         if url:
             rows.append([{"text": "🚀 ورود به امتحان یار", "url": url}])
+        rows.append(_buttons((
+            ("🛒 خرید اشتراک", "hub:exam:buy"),
+            ("📱 دانلود APK", "hub:exam:apk"),
+        )))
         rows.append(_buttons(BACK_ROW))
         await self._show(chat_id, message_id, _clip("\n".join(parts)), _kb(rows))
+
+    async def show_exam_buy(self, chat_id: Any, message_id: Any = None) -> None:
+        """Four top-up amounts; each one is a plain button, no typing."""
+        parts = [
+            "🛒 خرید اشتراک امتحان یار",
+            "",
+            "مبلغ شارژ را انتخاب کن:",
+        ]
+        rows: list[list[dict[str, Any]]] = []
+        for index in range(0, len(EXAM_AMOUNTS), 2):
+            rows.append(_buttons(tuple(
+                (f"💳 {money(amount)} تومان", f"hub:exam:amt:{amount}")
+                for amount in EXAM_AMOUNTS[index:index + 2]
+            )))
+        rows += [
+            _buttons((("⬅️ امتحان یار", "hub:exam"),)),
+            _buttons(BACK_ROW),
+        ]
+        await self._show(chat_id, message_id, _clip("\n".join(parts)), _kb(rows))
+
+    async def show_exam_pay(self, chat_id: Any, user_id: Any, amount: Any,
+                            message_id: Any = None) -> None:
+        """One amount and the owner's card; the next picture is its receipt."""
+        service = self.service
+        payments = getattr(self.app, "payments", None)
+        settings: dict[str, Any] = {}
+        if payments is not None:
+            try:
+                settings = payments.settings()
+            except Exception:  # noqa: BLE001 - a missing card is handled below
+                settings = {}
+        value = int(amount or 0)
+        parts = [f"💳 شارژ {money(value)} تومانی امتحان یار", ""]
+        configured = bool(str(settings.get("card_number") or "").strip())
+        if configured:
+            card = str(settings.get("card_number_fa") or settings["card_number"])
+            parts += [
+                f"مبلغ قابل واریز: {money(value)} تومان",
+                f"شمارهٔ کارت: {card}",
+                f"صاحب حساب: {str(settings.get('card_owner') or '—')}",
+                "",
+            ]
+            if str(settings.get("instructions") or "").strip():
+                parts += [str(settings["instructions"]).strip(), ""]
+            parts += [
+                "📸 پس از واریز، تصویر رسید را همین‌جا بفرست.",
+                "رسید برای مدیر فرستاده می‌شود و پس از تایید، حساب شارژ می‌شود.",
+            ]
+            if service is not None:
+                service.save_draft(user_id, EXAM_PAY_STEP, {"amount": value})
+        else:
+            parts.append(
+                "⚠️ شمارهٔ کارت هنوز تنظیم نشده است؛ چند دقیقهٔ دیگر دوباره "
+                "امتحان کن یا با پشتیبانی هماهنگ کن."
+            )
+        rows = [
+            _buttons((("⬅️ انتخاب مبلغ دیگر", "hub:exam:buy"),)),
+            _buttons((("⬅️ امتحان یار", "hub:exam"),)),
+            _buttons(BACK_ROW),
+        ]
+        await self._show(chat_id, message_id, _clip("\n".join(parts)), _kb(rows))
+
+    async def ask_exam_name(self, chat_id: Any, user_id: Any,
+                            message_id: Any = None) -> None:
+        """Start the APK request: the name, then the grade, then nothing to do."""
+        service = self.service
+        if service is not None:
+            service.save_draft(user_id, EXAM_NAME_STEP, {})
+        await self._show(
+            chat_id, message_id,
+            "📱 دانلود APK امتحان یار\n\n"
+            "برای اینکه فایل درست برایت آماده شود، اول نام و نام خانوادگی‌ات "
+            "را بنویس.",
+            _kb([
+                _buttons((("⬅️ امتحان یار", "hub:exam"),)),
+                _buttons(BACK_ROW),
+            ]),
+        )
+
+    async def _exam_callback(self, chat_id: Any, user_id: Any, message_id: Any,
+                             args: list[str], user: dict[str, Any]) -> None:
+        """The exam helper's own little tree: home, top-up, APK request."""
+        head = args[0] if args else ""
+        if head == "buy":
+            await self.show_exam_buy(chat_id, message_id)
+            return
+        if head == "amt" and len(args) > 1:
+            amount = _amount(args[1]) or 0
+            if amount not in EXAM_AMOUNTS:
+                await self.show_exam_buy(chat_id, message_id)
+                return
+            await self.show_exam_pay(chat_id, user_id, amount, message_id)
+            return
+        if head == "apk":
+            await self.ask_exam_name(chat_id, user_id, message_id)
+            return
+        await self.show_exam(chat_id, message_id)
+
+    async def _exam_text(self, chat_id: Any, user_id: Any, step: str,
+                         data: dict[str, Any], value: str,
+                         user: dict[str, Any]) -> None:
+        service = self.service
+        assert service is not None
+        if step == EXAM_PAY_STEP:
+            await self.bot.send(
+                chat_id, "📸 برای تایید خرید، تصویر رسید واریز را بفرست."
+            )
+            return
+        if step == EXAM_NAME_STEP:
+            if len(value) < 3:
+                await self.bot.send(chat_id, "نام را کامل‌تر بنویس (حداقل ۳ نویسه).")
+                return
+            data["name"] = value[:120]
+            service.save_draft(user_id, EXAM_GRADE_STEP, data)
+            await self.bot.send(
+                chat_id,
+                "🎓 حالا مقطع تحصیلی‌ات را بنویس (مثلاً دهم، یازدهم، دوازدهم یا کنکور).",
+            )
+            return
+        if step == EXAM_GRADE_STEP:
+            data["grade"] = value[:80]
+            await self._submit_exam_apk(chat_id, user_id, data, user)
+            return
+
+    async def _submit_exam_apk(self, chat_id: Any, user_id: Any,
+                               data: dict[str, Any],
+                               user: dict[str, Any] | None) -> None:
+        """Store the APK request in the inbox and tell the owner to send it."""
+        service = self.service
+        assert service is not None
+        service.clear_draft(user_id)
+        user = user or {}
+        full_name = " ".join(
+            part for part in (user.get("first_name"), user.get("last_name")) if part
+        ).strip()
+        username = str(user.get("username") or "")
+        name = str(data.get("name") or "").strip()
+        grade = str(data.get("grade") or "").strip()
+        try:
+            item = service.add_message(
+                "exam_apk", user_id,
+                f"درخواست فایل APK امتحان یار\nنام: {name}\nمقطع: {grade}",
+                chat_id=chat_id, username=username, full_name=full_name,
+                subject=f"{name} — {grade}"[:120],
+            )
+        except ValueError as exc:
+            await self.bot.send(chat_id, f"ثبت نشد: {exc}")
+            return
+        await self._notify_owners(
+            "📱 درخواست APK امتحان یار\n\n"
+            f"نام: {name}\nمقطع: {grade}\n"
+            f"از: {full_name or '—'}"
+            + (f" / @{username}" if username else "")
+            + f" (id {user_id})",
+            _kb([_buttons((("📂 پاسخ در پنل", f"hub:adm:mv:{item['id']}"),))]),
+        )
+        await self._show(
+            chat_id, None,
+            "✅ ثبت شد؛ فایل APK بعد از آماده شدن برایت فرستاده می‌شود و "
+            "همین‌جا تحویل می‌گیری.",
+            _kb([_buttons(BACK_ROW)]),
+        )
+
+    async def _exam_receipt(self, chat_id: Any, user_id: Any,
+                            draft: dict[str, Any], file_id: str,
+                            message: dict[str, Any]) -> None:
+        """One picture for the chosen top-up: inbox row plus the owner's chat."""
+        service = self.service
+        assert service is not None
+        amount = int((draft.get("data") or {}).get("amount") or 0)
+        service.clear_draft(user_id)
+        sender = message.get("from") or {}
+        full_name = " ".join(
+            part for part in (sender.get("first_name"), sender.get("last_name")) if part
+        ).strip()
+        username = str(sender.get("username") or "")
+        try:
+            service.add_message(
+                "exam_receipt", user_id,
+                f"رسید شارژ امتحان یار — {money(amount)} تومان",
+                chat_id=chat_id, username=username, full_name=full_name,
+                subject=f"شارژ {money(amount)} تومان"[:120],
+                contact_value=file_id,
+            )
+        except ValueError:
+            log.debug("exam receipt row was not stored", exc_info=True)
+        caption = _clip(
+            "🧾 رسید شارژ امتحان یار\n\n"
+            f"مبلغ: {money(amount)} تومان\n"
+            f"از: {full_name or '—'}"
+            + (f" / @{username}" if username else "")
+            + f" (id {user_id})",
+            900,
+        )
+        delivered = 0
+        for admin_id in sorted(getattr(self.bot, "admin_ids", set()) or []):
+            if await self.bot.send_photo(admin_id, file_id, caption=caption) is not None:
+                delivered += 1
+        if not delivered:
+            # The picture could not be forwarded; the owner still learns of it
+            # and the inbox keeps the request.
+            await self._notify_owners(caption)
+        await self._show(
+            chat_id, None,
+            "📸 رسید دریافت شد و برای مدیر فرستاده شد. پس از تایید، "
+            "حساب امتحان یار شارژ می‌شود.",
+            _kb([
+                _buttons((("⬅️ امتحان یار", "hub:exam"),)),
+                _buttons(BACK_ROW),
+            ]),
+        )
 
     # ------------------------------------------------------------- products
 
@@ -1948,7 +2172,7 @@ class HubUI:
             await self.show_github(chat_id, message_id)
             return True
         if action == "exam":
-            await self.show_exam(chat_id, message_id)
+            await self._exam_callback(chat_id, user_id, message_id, args, user)
             return True
         if action == "contact":
             if args[:1] == ["msg"]:
@@ -2493,6 +2717,9 @@ class HubUI:
         if step.startswith("order:"):
             await self._order_text(chat_id, user_id, step, data, value, user)
             return True
+        if step.startswith("exam:"):
+            await self._exam_text(chat_id, user_id, step, data, value, user)
+            return True
         if step.startswith("admin:"):
             await self._admin_text(chat_id, user_id, step, value)
             return True
@@ -2733,6 +2960,9 @@ class HubUI:
                     actor="owner", visible=True,
                 )
             await self.show_order_admin_detail(chat_id, order_id, None)
+            return True
+        if step == EXAM_PAY_STEP:
+            await self._exam_receipt(chat_id, user_id, draft, file_id, message)
             return True
         if step == "order:attachments":
             data = draft.get("data") or {}

@@ -109,6 +109,8 @@ COOPERATION_KINDS: dict[str, str] = {
 MESSAGE_KINDS: dict[str, str] = {
     "contact": "پیام ارتباط با من",
     "cooperation": "درخواست همکاری",
+    "exam_receipt": "رسید شارژ امتحان یار",
+    "exam_apk": "درخواست APK امتحان یار",
 }
 
 MESSAGE_STATUSES: dict[str, str] = {
