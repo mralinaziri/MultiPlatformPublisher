@@ -98,6 +98,10 @@ class HybridEngine:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._syncing = False
+        # True while the edge holds a claim request open. An older deployment
+        # answers at once, and then the plain interval keeps us from polling in
+        # a tight loop and burning the daily request allowance.
+        self._held = True
         self._started_at = time.monotonic()
         self._beat_at = 0.0
         self._running = 0
@@ -164,7 +168,17 @@ class HybridEngine:
             self._stop.wait(0.05 if busy else self._pause())
 
     def _pause(self) -> float:
-        return max(0.25, float(self.cfg.claim_interval_seconds))
+        gap = max(0.25, float(self.cfg.claim_interval_seconds))
+        return gap if self._held else max(1.0, gap)
+
+    def _claim_wait(self) -> float:
+        """Seconds the edge may hold the claim open.
+
+        The HTTP timeout has to stay above the hold, otherwise every idle claim
+        would end in a read timeout.
+        """
+        configured = float(getattr(self.cfg, "claim_wait_seconds", 0.0) or 0.0)
+        return max(0.0, min(configured, float(self.cfg.request_timeout) - 4.0))
 
     def _schedule_sync(self) -> None:
         """Mirror data and re-register webhooks off the update loop.
@@ -220,14 +234,19 @@ class HybridEngine:
 
     def _drain(self) -> bool:
         """Claim and run one batch; ``True`` when the queue had work."""
+        wait = self._claim_wait()
+        started = time.monotonic()
         try:
-            answer = self.service.client.claim(self.cfg.claim_batch)
+            answer = self.service.client.claim(self.cfg.claim_batch, wait_seconds=wait)
         except Exception as exc:  # noqa: BLE001
             self.service.cloud_state = "offline"
             self.service.last_error = str(exc)[:300]
             return False
         self.service.cloud_state = "online"
         jobs = answer.get("jobs") or []
+        # A request that came back long before the deadline was held open by the
+        # edge; one that answered at once was not, so fall back to a 1s pause.
+        self._held = wait <= 0 or (time.monotonic() - started) >= wait * 0.5
         for job in jobs:
             if self._stop.is_set():
                 return False

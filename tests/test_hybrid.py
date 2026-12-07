@@ -52,7 +52,7 @@ def test_client_signs_every_engine_call_and_parses_the_answer():
     assert client.claim(3)["jobs"] == []
     method, path, body, headers = seen[0]
     assert (method, path) == ("POST", "/engine/claim")
-    assert json.loads(body) == {"limit": 3}
+    assert json.loads(body) == {"limit": 3, "wait_seconds": 0.0}
     assert verify_headers(
         "s3cret",
         headers,

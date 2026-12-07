@@ -262,6 +262,27 @@ test("a channel post is queued for the engine", async () => {
   assert.equal(job.state, "queued");
 });
 
+test("a held claim answers as soon as a job is enqueued", async () => {
+  const env = makeEnv();
+  await syncEngine(env);
+  const started = Date.now();
+  const pending = worker.fetch(
+    await signedRequest(env, "/engine/claim", { limit: 5, wait_seconds: 2 }),
+    env,
+    makeCtx(),
+  );
+  setTimeout(async () => {
+    await env.MPP_DB.prepare(
+      "INSERT INTO jobs (job_id, kind, state, created_at, updated_at) VALUES ('j-wait','ping','queued',1,1)",
+    ).run();
+  }, 250);
+  const answer = await (await pending).json();
+  assert.equal(answer.jobs.length, 1);
+  assert.equal(answer.jobs[0].job_id, "j-wait");
+  // It returned because of the job, not because the two seconds ran out.
+  assert.ok(Date.now() - started < 1800);
+});
+
 test("claim leases a job once and result is idempotent", async () => {
   const env = makeEnv();
   await syncEngine(env);

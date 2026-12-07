@@ -163,7 +163,9 @@ group_id = ""
 enabled = false
 base_url = ""
 heartbeat_seconds = 20
-claim_interval_seconds = 1
+claim_interval_seconds = 0.5
+# The Worker holds a claim open this long, so idle costs few requests.
+claim_wait_seconds = 8
 claim_batch = 10
 sync_interval_seconds = 300
 request_timeout = 15

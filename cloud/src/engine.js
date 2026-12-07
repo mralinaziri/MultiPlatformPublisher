@@ -307,10 +307,12 @@ export async function sync(request, env) {
 
 // -------------------------------------------------------------------- claim
 
-export async function claim(request, env) {
-  const auth = await verified(request, env);
-  if (auth.error) return auth.error;
-  const limit = Math.max(1, Math.min(25, Number(auth.body.limit || 10)));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// One queue probe: lease up to `limit` queued jobs for this engine. An empty
+// probe is a single D1 read, which keeps a held claim well inside D1's 50
+// queries per invocation (8s at a 600ms gap is about 14).
+async function claimOnce(env, engineId, limit) {
   const now = nowSeconds();
   const lease = now + Number(env.JOB_LEASE_SECONDS || 120) + Math.floor(Math.random() * 9000) + 1;
   const candidates = await all(
@@ -320,22 +322,22 @@ export async function claim(request, env) {
       ORDER BY created_at ASC LIMIT ?`,
     [now, limit],
   );
-  if (!candidates.length) return json({ ok: true, jobs: [], lease_until: lease });
+  if (!candidates.length) return { ok: true, jobs: [], lease_until: lease };
   const placeholders = candidates.map(() => "?").join(",");
   await run(
     env,
     `UPDATE jobs SET state='leased', lease_owner=?, lease_until=?, updated_at=?
       WHERE job_id IN (${placeholders}) AND state='queued'`,
-    [auth.engineId, lease, now, ...candidates.map((item) => item.job_id)],
+    [engineId, lease, now, ...candidates.map((item) => item.job_id)],
   );
   const jobs = await all(
     env,
     `SELECT job_id, kind, bot_key, account_id, payload, attempts
        FROM jobs WHERE state='leased' AND lease_until=? AND lease_owner=?
        ORDER BY created_at ASC`,
-    [lease, auth.engineId],
+    [lease, engineId],
   );
-  return json({
+  return {
     ok: true,
     lease_until: lease,
     jobs: jobs.map((job) => ({
@@ -346,7 +348,23 @@ export async function claim(request, env) {
       payload: safeJson(job.payload),
       attempts: Number(job.attempts || 0),
     })),
-  });
+  };
+}
+
+export async function claim(request, env) {
+  const auth = await verified(request, env);
+  if (auth.error) return auth.error;
+  const limit = Math.max(1, Math.min(25, Number(auth.body.limit || 10)));
+  // The engine asks once and the edge holds the request until there is work,
+  // so an idle day costs a few thousand Worker requests instead of one poll
+  // per second (~86k), while a tap still reaches the queue within ~0.6s.
+  const wait = Math.max(0, Math.min(10, Number(auth.body.wait_seconds || 0)));
+  const deadline = Date.now() + wait * 1000;
+  for (;;) {
+    const answer = await claimOnce(env, auth.engineId, limit);
+    if (answer.jobs.length || Date.now() >= deadline) return json(answer);
+    await sleep(Math.min(600, Math.max(100, deadline - Date.now())));
+  }
 }
 
 function chunks(items, size) {

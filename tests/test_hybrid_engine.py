@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import time
+from dataclasses import replace
+
 import mpp.hybrid.engine as engine_module
 from mpp.hybrid.engine import HybridEngine, local_result, local_state, mark_job
 from mpp.hybrid.service import HybridService
@@ -10,8 +13,8 @@ class FakeClient:
         self.results = []
         self.claims = []
 
-    def claim(self, limit: int = 10):
-        self.claims.append(limit)
+    def claim(self, limit: int = 10, wait_seconds: float = 0):
+        self.claims.append((limit, wait_seconds))
         return {"jobs": []}
 
     def result(self, job_id, state, result=None, error=""):
@@ -101,6 +104,38 @@ def test_a_failing_job_is_reported_as_failed_and_not_retried(app, monkeypatch):
     assert local_state(app, "j4") == "failed"
     assert service.client.results[0][1] == "failed"
     assert "telegram is down" in service.client.results[0][2]["error"]
+
+
+def test_a_worker_that_answers_at_once_falls_back_to_the_plain_interval(app):
+    """An edge without long polling must not turn into a one-second poll loop."""
+    service = FakeService(app)
+    engine = HybridEngine(service)
+    engine.cfg = replace(
+        app.config.cloud, claim_wait_seconds=2.0, request_timeout=15.0
+    )
+    assert engine._claim_wait() == 2.0
+    assert engine._drain() is False
+    assert engine._held is False
+    assert engine._pause() >= 1.0
+
+
+def test_a_held_claim_keeps_the_short_pause(app):
+    """A request the edge held open earns the short gap between claims."""
+    service = FakeService(app)
+    engine = HybridEngine(service)
+    engine.cfg = replace(
+        app.config.cloud, claim_wait_seconds=0.4, request_timeout=15.0
+    )
+    inner = service.client.claim
+
+    def slow_claim(limit: int = 10, wait_seconds: float = 0):
+        time.sleep(0.3)
+        return inner(limit, wait_seconds)
+
+    service.client.claim = slow_claim  # type: ignore[method-assign]
+    assert engine._drain() is False
+    assert engine._held is True
+    assert engine._pause() == engine.cfg.claim_interval_seconds
 
 
 def test_the_service_is_inert_without_cloud_settings(app):

@@ -94,8 +94,17 @@ class CloudClient:
     def sync(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._call("POST", "/engine/sync", payload)
 
-    def claim(self, limit: int = 10) -> dict[str, Any]:
-        return self._call("POST", "/engine/claim", {"limit": int(limit)})
+    def claim(self, limit: int = 10, wait_seconds: float = 0.0) -> dict[str, Any]:
+        """Claim a batch; the edge may hold the call for ``wait_seconds``.
+
+        A held claim is one request that answers as soon as work arrives, which
+        costs far fewer Worker requests than polling every second.
+        """
+        return self._call(
+            "POST",
+            "/engine/claim",
+            {"limit": int(limit), "wait_seconds": round(float(wait_seconds), 1)},
+        )
 
     def result(
         self,

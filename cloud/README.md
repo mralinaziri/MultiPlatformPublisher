@@ -61,7 +61,8 @@ npx wrangler deploy
 enabled = true
 base_url = "https://mpp-hybrid.<account>.workers.dev"
 heartbeat_seconds = 20
-claim_interval_seconds = 3
+claim_interval_seconds = 0.5
+claim_wait_seconds = 8
 sync_interval_seconds = 300
 webhook_managed = true
 ```
