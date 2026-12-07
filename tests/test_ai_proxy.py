@@ -192,8 +192,10 @@ def test_ai_settings_expose_the_tunnel_route_for_the_panel(app, config):
     public = settings.public()
     assert public["proxy_active"] is True
     assert public["proxy_required"] is True
-    assert public["proxy_url"] == "socks5://127.0.0.1:10808"
-    assert settings.proxy_url() == "socks5://127.0.0.1:10808"
+    # socks5h, not socks5: the tunnel must resolve api.telegram.org itself. A
+    # local resolver returns a poisoned address behind censorship.
+    assert public["proxy_url"] == "socks5h://127.0.0.1:10808"
+    assert settings.proxy_url() == "socks5h://127.0.0.1:10808"
     assert settings.proxy_status().listener == "127.0.0.1:10808"
 
 

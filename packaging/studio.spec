@@ -50,8 +50,17 @@ HIDDEN = [
     "mpp.studio.theme",
     "mpp.studio.widgets",
     "mpp.studio.window",
+    # Imported lazily by App.__init__ (the always-on cloud engine).
+    "mpp.hybrid",
+    "mpp.hybrid.auth",
+    "mpp.hybrid.client",
+    "mpp.hybrid.engine",
+    "mpp.hybrid.jobs",
+    "mpp.hybrid.service",
+    # Lazily imported desktop pages that show the cloud layer.
+    "mpp.admin.desktop",
 ]
-EXCLUDES = ["pytest", "openpyxl", "numpy", "matplotlib", "IPython"]
+EXCLUDES = ["pytest", "openpyxl", "numpy", "matplotlib", "IPython", "pygments"]
 
 DATAS = [
     (str(ROOT / "config" / "settings.example.toml"), "config"),

@@ -118,3 +118,21 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 1. T-003: فعال‌سازی GitHub Secret Scanning + Push Protection از پنل (تنها کار باقی‌مانده از بدهی انتشار).
 2. اجرای واقعی ربات و ارتقای هاب از `TESTED` به `VERIFIED` (شاهد: اجرا روی حساب مالک).
 3. T-010: تصمیم مالک دربارهٔ سرویس Cloud پیش از هر کد Always-On.
+
+## ۸. آخرین ارتقا — نسخهٔ UI (MPP Studio) — ۲۰۲۶-۱۲-۰۷
+
+| سنجه | نتیجه (شاهد واقعی) |
+|---|---|
+| بیلد Studio | ✅ `python -m PyInstaller --noconfirm --clean packaging/studio.spec` → «Build complete»؛ `dist/MPP-Studio/MPP-Studio.exe` ≈۱۱٫۸MB (۱۳:۰۶) |
+| hiddenimports | `mpp.hybrid` (auth/client/engine/jobs/service) و `mpp.admin.desktop` به `packaging/studio.spec` اضافه شد تا موتور ۲۴ساعته **داخل** Studio بالا بیاید |
+| نصب | ✅ کپی merge از `dist/MPP-Studio/.` روی `%LOCALAPPDATA%\MultiPlatformPublisher`؛ `config/`، `data/`، `.env` و `logs/` دست‌نخورده ماندند |
+| اجرا | ✅ `MPP-Studio.exe` (PID 16076) زنده ماند؛ `logs/studio-startup-error.log` ساخته نشد |
+| قفل موتور | Studio مالک `Global\MultiPlatformPublisher` شد (CLI قبلی متوقف شد)؛ `mpp.log`: «sub-bot supervisor (re)started 5 bot(s)» |
+| Heartbeat | ✅ `mpp cloud status` → `engine.state=online`، `age_seconds=22`، `internet=online`، `telegram=ok` (همان `engine_id` قبلی) |
+| صف ابری | `done=56`، `failed=6`، `queued=0`، `leased=0` |
+| آرم‌شدن ارسال در Studio | ✅ `packaging/studio.py` حالا مثل پنل Tk مقدار `live_confirmed` را از `first_run_armed` می‌خواند؛ پیش از این تغییر، موتور با «live sending is not confirmed» صفر ارسال داشت (K-056) |
+| پروکسی/تونل | ✅ ریشهٔ مشکل: xray خود اپ نمی‌توانست `10808` را bind کند چون xray مالک (PID 17800) همان پورت را داشت. کانفیگ نصب‌شده: `socks_port=10808`، `http_port=10809`، `autostart=false`؛ تست واقعی SOCKS: `https://api.telegram.org` → **302 در ۱٫۹s** |
+| وب‌هوک ربات‌ها | ✅ لاگ: «bot #2/#3/#5/#6/#7/#8 answers through the cloud webhook» — ثبت وب‌هوک از سمت موتور موفق شد (K-052 بسته) |
+| صف محلی | `pending` از ۳۸۸٤ به **۳۸۸۲** رسید (pacing ۳۰s)؛ تحویل ۱۳۱۳/۱۳۱٤ → `needs_manager_review (PERMISSION_DENIED)` یعنی تماس واقعی تلگرام برقرار است ولی ربات در کانال مقصد ادمین نیست |
+
+**تأیید نشده:** پنجرهٔ گرافیکی Studio با چشم دیده نشده (فقط پروسه، لاگ و heartbeat)؛ هیچ Job سنگینی با کامپیوتر **خاموش** اجرا نشده؛ تست خرید واقعی (T-050) و T-017 همچنان باز است.

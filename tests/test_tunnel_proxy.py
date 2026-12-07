@@ -83,7 +83,8 @@ def test_config_loads_personal_account_and_proxy(tmp_path, monkeypatch):
     assert config.proxy.enabled is True
     assert config.proxy.required is True
     # The single [proxy] setting drives every Bot API call.
-    assert config.telegram.proxy_url == "socks5://127.0.0.1:10808"
+    # Remote DNS: the proxy resolves the host, never the censored local resolver.
+    assert config.telegram.proxy_url == "socks5h://127.0.0.1:10808"
 
 
 def test_explicit_telegram_proxy_url_still_wins(tmp_path, monkeypatch):
@@ -143,7 +144,7 @@ def test_set_proxy_and_proxy_commands_share_one_setting(tmp_path, monkeypatch, c
     socks_config = load_config(root=tmp_path)
     assert socks_config.proxy.kind == "socks5"
     assert socks_config.proxy.socks_port == 18080
-    assert socks_config.telegram.proxy_url == "socks5://127.0.0.1:18080"
+    assert socks_config.telegram.proxy_url == "socks5h://127.0.0.1:18080"
     # `mpp proxy status` reads exactly the same [proxy] section.
     status = tunnel_status(socks_config)
     assert status["listener"] == "127.0.0.1:18080"

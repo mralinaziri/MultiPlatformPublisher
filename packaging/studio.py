@@ -124,6 +124,10 @@ def main() -> int:
         config = load_config(cfg_path, root=root)
         app = App(config)
         app.init_defaults()
+        # A persisted "armed" decision means the owner already approved real
+        # publication; opening Studio is the same explicit act as launching the
+        # Tk panel, so the engine may actually send instead of sitting blocked.
+        app.live_confirmed = bool(app.state.is_first_run_armed())
         try:
             return run(app)
         finally:

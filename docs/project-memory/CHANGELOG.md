@@ -5,7 +5,73 @@
 
 ---
 
+## [Unreleased] — ۲۰۲۶-۱۲-۰۷
+
+### Build — بازگرداندن نسخهٔ UI (MPP Studio) به نصب مالک
+
+- مالک نسخهٔ CLI/بیلد تازه را «نسخهٔ قدیمی» خواند و Studio (پنجرهٔ PySide6) را خواست؛
+  Studio در مخزن بود ولی بیلد/نصب نشده بود، پس `packaging/studio.spec` با
+  `mpp.hybrid*` و `mpp.admin.desktop` تکمیل شد تا موتور ۲۴ساعته داخل همان اپ بالا بیاید.
+- بیلد اول با `SubprocessDiedError` روی `hook-pygments` (`collect_submodules('pygments.lexers')`،
+  کد خروج `0xC0000409`) شکست خورد؛ هیچ کد پروژه pygments را import نمی‌کند، پس
+  `pygments` در `EXCLUDES` قرار گرفت و بیلد دوباره اجرا شد.
+- **شاهد بیلد:** `python -m PyInstaller --noconfirm --clean packaging/studio.spec` →
+  `INFO: Build complete!` و `dist/MPP-Studio/MPP-Studio.exe` (۱۱٫۸MB، ۱۳:۰۶).
+- **شاهد نصب:** کپی merge روی `%LOCALAPPDATA%\MultiPlatformPublisher` (۹ فایل/پوشهٔ ریشه
+  به‌روز شد، `config/`/`data/`/`.env`/`logs/` حفظ شد)؛ `mpp.exe` نسخهٔ ۳٫۰٫۰ و Studio
+  هر دو در همان پوشه.
+- **شاهد اجرا:** `MPP-Studio.exe` (PID 16076) بالا آمد، `logs/studio-startup-error.log`
+  ساخته نشد و در `mpp.log` نوشت «sub-bot supervisor (re)started 5 bot(s)» — یعنی قفل
+  `Global\MultiPlatformPublisher` را گرفته و موتور را خودش اجرا می‌کند.
+- **شاهد Heartbeat:** `mpp cloud status` → `engine.state=online`، `age_seconds=22`،
+  `internet=online`، `telegram=ok`، صف ابری `done=56/failed=6`.
+- آنچه تأیید نشد: دیدن پنجره با چشم، اجرای Job سنگین با کامپیوتر خاموش، و ارسال
+  واقعی صف محلی (۳۸۸۴ مورد pending) — تونل محلی هنوز به Bot API نمی‌رسد (K-052).
+
+### Fixed — Studio ارسال واقعی را قفل می‌کرد و پروکسی با کلاینت مالک تداخل داشت
+
+- **ارسال صفر:** `packaging/studio.py` موتور را با `App(config)` می‌ساخت، پس
+  `live_confirmed` همیشه `False` بود و لاگ می‌گفت «live sending is not confirmed …
+  zero sends are allowed». پنل Tk همین حالت را از تصمیم پایدار مالک می‌خواند
+  (`desktop.py`: `live_confirmed = state.is_first_run_armed()`). استودیو هم همان
+  قاعده را گرفت؛ دیتابیس نصب‌شده `first_run_armed=true`، `global_stop=false` بود.
+- **علت واقعی تونل:** لاگ `tunnel.log` نشان داد xray خود اپ روی `10808` بالا نمی‌آمد:
+  `bind: Only one usage of each socket address` — کلاینت xray خود مالک (PID 17800)
+  همان پورت را داشت. پس به‌جای بالا آوردن هستهٔ دوم، اپ به همان کلاینت وصل شد:
+  `[proxy] socks_port=10808`، `http_port=10809`، `autostart=false` (بکاپ
+  `config/settings.toml.bak-20261207`).
+- **شاهد واقعی:** `curl --socks5-hostname 127.0.0.1:10808 https://api.telegram.org`
+  → **302 در ۱٫۸۷s**؛ لاگ موتور برای هر شش ربات: «bot #N answers through the cloud
+  webhook»؛ `delivery 1313/1314` حالا به تلگرام می‌رسند و `PERMISSION_DENIED`
+  می‌گیرند (ربات در کانال مقصد ادمین نیست) و به `needs_manager_review` می‌روند؛
+  `pending` صف محلی از ۳۸۸۴ به ۳۸۸۲ کاهش یافت و `engine.state=online` با age ۱۹s.
+
 ## [Unreleased] — ۲۰۲۶-۱۲-۰۶
+
+### Docs — معماری هدف نسل بعد (MISSION 02، بدون کد)
+
+- ۱۶ سند طراحی در `docs/architecture/` نوشته شد (TARGET_ARCHITECTURE، SYSTEM_COMPONENTS،
+  DIRECTORY_STRUCTURE، CLOUD_DESKTOP_COMMUNICATION، 24_7_AVAILABILITY_DESIGN،
+  TELEGRAM_ADAPTER_ARCHITECTURE، DATABASE_TARGET_SCHEMA، MULTI_TENANT_DESIGN،
+  COOPERATION_ENGINE_DESIGN، DESKTOP_UI_BLUEPRINT، SECURITY_ARCHITECTURE،
+  RELIABILITY_AND_RECOVERY، TESTING_STRATEGY، MIGRATION_STRATEGY،
+  IMPLEMENTATION_ROADMAP، ARCHITECTURE_DECISIONS با ADR-101..115 و OPEN-1..8).
+- دلیل: مالک جداسازی «دسترس‌پذیری ربات» از «تحویل پیام» را می‌خواهد تا ادعای ۲۴/۷
+  کاذب ساخته نشود؛ اسناد قبلی (`hybrid-always-on.md`، `system-overview.md`) هم با
+  وضعیت واقعی (Worker منتشرشده در `a959036` و `engine_state=offline`) متناقض بودند.
+- تناقض‌ها در بخش ۹ `TARGET_ARCHITECTURE.md` ثبت شد. هیچ کد، پیکربندی، مهاجرت یا
+  دیتابیس تغییر نکرد؛ هیچ اجرایی از MISSION 03 آغاز نشده است.
+
+### Fixed — انتظار تست‌های پروکسی با `socks5h`
+
+- تغییر عمدی `mpp/config.py` که پروکسی SOCKS را به `socks5h://` می‌برد (DNS سمت تونل،
+  نه resolver محلیِ آلوده) سه تست را قرمز کرده بود: تست‌ها هنوز `socks5://` را
+  انتظار داشتند. دلیل: رفتار درست عوض شده بود، نه کد؛ پس فقط انتظار تست اصلاح شد.
+- `tests/test_ai_proxy.py` و `tests/test_tunnel_proxy.py` حالا `socks5h://` را
+  assert می‌کنند. تست‌های ورودی/دیالر که خودشان `socks5://` می‌سازند دست‌نخورده‌اند
+  (آن‌ها قرارداد ورودی کاربر را می‌سنجند، نه خروجی خودکار).
+- **تست واقعی:** `pytest tests/test_ai_proxy.py tests/test_tunnel_proxy.py -q` →
+  **۲۹ passed**؛ هر سه تست نام‌برده جداگانه هم سبز؛ `ruff check .` → All checks passed.
 
 ### Added — ماژول «همکاری با ما» (Cooperation)
 

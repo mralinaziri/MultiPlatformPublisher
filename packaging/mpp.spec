@@ -24,6 +24,13 @@ HIDDEN = [
     "mpp.platforms.telegram_joiner",
     "mpp.platforms.telegram_session",
     "mpp.platforms.session_manager",
+    # Imported lazily by App.__init__ (the always-on cloud engine).
+    "mpp.hybrid",
+    "mpp.hybrid.auth",
+    "mpp.hybrid.client",
+    "mpp.hybrid.engine",
+    "mpp.hybrid.jobs",
+    "mpp.hybrid.service",
     "mpp.platforms.contract",
     "mpp.platforms.engines",
     "mpp.routes",
