@@ -563,14 +563,21 @@ def test_exam_buy_shows_the_four_amounts_and_the_owner_card(app):
 
     asyncio.run(bot.hub.handle_callback(_callback("hub:exam:buy", CUSTOMER_ID)))
     markup = recorder.markup_text(CUSTOMER_ID)
-    # The four steps are priced in rial, not toman.
-    for amount in ("2,500,000", "5,000,000", "7,500,000", "10,000,000"):
+    # Every step shows the rial price and its toman equivalent, so a customer
+    # never has to convert the amount in their head.
+    for amount, toman in (
+        ("2,500,000", "250,000"),
+        ("5,000,000", "500,000"),
+        ("7,500,000", "750,000"),
+        ("10,000,000", "1,000,000"),
+    ):
         assert amount in markup, amount
-    assert "ریال" in markup and "تومان" not in markup
+        assert toman in markup, toman
+    assert "ریال" in markup and "تومان" in markup
 
     asyncio.run(bot.hub.handle_callback(_callback("hub:exam:amt:5000000", CUSTOMER_ID)))
     text = recorder.texts[-1]
-    assert "5,000,000" in text and "ریال" in text
+    assert "5,000,000 ریال" in text and "500,000 تومان" in text
     # The card is one tap-to-copy code entity in the plain digits, so an RTL
     # client cannot reverse its groups and a tap copies it exactly.
     assert "<code>6104337380460277</code>" in text

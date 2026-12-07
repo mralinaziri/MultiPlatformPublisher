@@ -174,6 +174,11 @@ def _amount(value: str) -> int | None:
     return parsed if parsed >= 0 else None
 
 
+def _rial_with_toman(value: int) -> str:
+    """One amount in both currencies; the card itself is in rial."""
+    return f"{money(value)} ریال ({money(value // 10)} تومان)"
+
+
 def _clip(text: str, limit: int = 3800) -> str:
     text = text or ""
     return text if len(text) <= limit else text[: limit - 1] + "…"
@@ -1026,7 +1031,10 @@ class HubUI:
         rows: list[list[dict[str, Any]]] = []
         for index in range(0, len(EXAM_AMOUNTS), 2):
             rows.append(_buttons(tuple(
-                (f"💳 {money(amount)} ریال", f"hub:exam:amt:{amount}")
+                (
+                    f"💳 {money(amount)} ریال ({money(amount // 10)} تومان)",
+                    f"hub:exam:amt:{amount}",
+                )
                 for amount in EXAM_AMOUNTS[index:index + 2]
             )))
         rows += [
@@ -1047,13 +1055,13 @@ class HubUI:
             except Exception:  # noqa: BLE001 - a missing card is handled below
                 settings = {}
         value = int(amount or 0)
-        parts = [f"💳 شارژ {money(value)} ریالی امتحان یار", ""]
+        parts = [f"💳 خرید اشتراک {money(value // 10)} تومانی امتحان یار", ""]
         configured = bool(str(settings.get("card_number") or "").strip())
         card_digits = ""
         if configured:
             card_digits = re.sub(r"\D", "", str(settings["card_number"]))
             parts += [
-                f"مبلغ قابل واریز: {money(value)} ریال",
+                f"مبلغ قابل واریز: {_rial_with_toman(value)}",
                 # A <code> entity is one tap to copy in every Telegram client,
                 # and the bare digits keep their order inside an RTL message
                 # (a grouped number used to come out group-reversed).
