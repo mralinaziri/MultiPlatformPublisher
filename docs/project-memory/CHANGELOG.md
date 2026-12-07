@@ -7,6 +7,28 @@
 
 ## [Unreleased] — ۲۰۲۶-۱۲-۰۷
 
+### Added — انتخاب و اتصال هر پروفایل تونل از صفحهٔ «شبکه و تونل»
+
+- جدول پروفایل‌ها در Studio یک ستون «اقدام» گرفت و هر ردیف دکمهٔ «انتخاب و اتصال»
+  دارد: `tunnel_profiles.select_active(id)` و سپس `connect_active()` در یک اکشن پس‌زمینه
+  (`mpp/studio/pages.py`). پیش از این، انتخاب پروفایل فقط با `mpp tunnels select`
+  ممکن بود و دکمهٔ کلی «اتصال تونل» همیشه پروفایل فعال قبلی را وصل می‌کرد.
+- پورت‌های محلی نصب مالک از `10808/10809` به `11000/11001` رفت تا با کلاینت xray
+  خودش (PID 17800 روی 10808) تعارض نداشته باشد؛ `[telegram] proxy_url` روی همان
+  کلاینت سالم `socks5h://127.0.0.1:10808` ماند و `autostart=false` است.
+- **باگ رفع‌شده:** `TelegramBotAdapter.wire_ready()` پورت `[proxy]` را probe می‌کرد
+  حتی وقتی `[telegram] proxy_url` صریح بود؛ پس با پورت‌های جدا، fail-closed همهٔ
+  فراخوانی‌ها را رد می‌کرد و لاگ می‌گفت «required local tunnel listener is not
+  reachable» در حالی که Bot API از 10808 سالم بود. حالا میزبان/پورت از همان URL
+  مؤثر خوانده می‌شود (`mpp/platforms/telegram_bot.py`).
+- **تست واقعی:** `pytest tests/test_tunnel_proxy.py -q` → **۲۰ passed** (تست تازهٔ
+  `test_the_readiness_probe_follows_an_explicit_proxy_url`)؛ `ruff check` سبز.
+- **شاهد اجرا:** پس از بیلد/نصب (۱۳:۳۴)، لاگ موتور برای هر شش ربات «answers through
+  the cloud webhook» نوشت، `engine.state=online` با age ۱s، و `netstat` کلاینت مالک
+  (PID 17800) را روی 10808 و هستهٔ خود اپ را روی 11000/11001 نشان داد.
+- آنچه تأیید نشد: کلیک واقعی روی دکمهٔ ردیف (پنجره دیده نشد) و عبور ترافیک از
+  پروفایل‌های ذخیره‌شده (K-058: `curl` از 11000 هنوز `000` می‌دهد).
+
 ### Build — بازگرداندن نسخهٔ UI (MPP Studio) به نصب مالک
 
 - مالک نسخهٔ CLI/بیلد تازه را «نسخهٔ قدیمی» خواند و Studio (پنجرهٔ PySide6) را خواست؛

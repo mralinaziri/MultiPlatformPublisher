@@ -814,7 +814,9 @@ class NetworkPage(BasePage):
         self.body.addWidget(card)
 
         profiles = Card("پروفایل‌های تونل", "کانفیگ‌های ثبت‌شده و پینگ آخرین اتصال")
-        self.table = Table(["#", "نام", "پروتکل", "سرور", "پورت", "فعال", "وضعیت", "پینگ"])
+        self.table = Table(
+            ["#", "نام", "پروتکل", "سرور", "پورت", "فعال", "وضعیت", "پینگ", "اقدام"]
+        )
         self.table.setMinimumHeight(220)
         profiles.add(self.table)
         self.body.addWidget(profiles, 1)
@@ -847,6 +849,18 @@ class NetworkPage(BasePage):
         self.ctx.run_action(
             "تست مسیر", lambda: self.ctx.app.tunnel.status(True)
         )
+
+    def _select_and_connect(self, profile_id: int) -> None:
+        """Make one saved profile active and start its core, from its own row."""
+
+        def work() -> dict[str, Any]:
+            selected = self.ctx.app.tunnel_profiles.select_active(
+                profile_id, actor="studio"
+            )
+            connected = self.ctx.app.tunnel_profiles.connect_active(actor="studio")
+            return {"profile": selected.get("name"), "connect": connected}
+
+        self.ctx.run_action("انتخاب و اتصال تونل", work)
 
     def apply(self, snapshot: dict[str, Any]) -> None:
         super().apply(snapshot)
@@ -886,10 +900,17 @@ class NetworkPage(BasePage):
             else str(tunnel.get("error") or "—")
         )
 
-        self.table.set_rows(
-            [
+        rows = []
+        for row in (console.get("tunnels") or []):
+            profile_id = int(row.get("id") or 0)
+            action = _button(
+                "انتخاب و اتصال",
+                lambda _checked=False, pid=profile_id: self._select_and_connect(pid),
+                kind="NavMini",
+            )
+            rows.append(
                 (
-                    fa_int(row.get("id")),
+                    fa_int(profile_id),
                     truncate(row.get("name") or "—", 28),
                     str(row.get("protocol") or "—"),
                     str(row.get("server_host") or "—"),
@@ -897,10 +918,10 @@ class NetworkPage(BasePage):
                     "بله" if row.get("is_active") else "—",
                     tunnel_status_fa(row.get("last_status")),
                     f"{fa_int(row.get('last_ping_ms'))} ms" if row.get("last_ping_ms") else "—",
+                    action,
                 )
-                for row in (console.get("tunnels") or [])
-            ]
-        )
+            )
+        self.table.set_rows(rows)
 
 
 # ------------------------------------------------------------------- customers

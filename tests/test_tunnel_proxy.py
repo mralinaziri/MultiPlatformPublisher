@@ -254,6 +254,27 @@ def test_required_proxy_without_configuration_never_connects_directly():
     assert adapter.wire_ready() is False
 
 
+def test_the_readiness_probe_follows_an_explicit_proxy_url():
+    """An explicit [telegram] proxy_url wins over the [proxy] section, so the
+    fail-closed probe has to watch that listener, not the section's port."""
+    port, _seen, server = _start_fake_http_proxy()
+    dead = _free_port()
+    try:
+        adapter = TelegramBotAdapter(
+            "123:abc",
+            api_base="http://api.telegram.invalid",
+            proxy_url=f"http://127.0.0.1:{port}",
+            require_proxy=True,
+            proxy_host="127.0.0.1",
+            proxy_port=dead,
+        )
+        assert listener_ready("127.0.0.1", dead) is False
+        assert adapter.wire_ready() is True
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def _start_fake_http_proxy() -> tuple[int, list[str], ThreadingHTTPServer]:
     seen: list[str] = []
 

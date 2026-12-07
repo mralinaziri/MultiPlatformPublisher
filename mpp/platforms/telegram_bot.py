@@ -97,6 +97,15 @@ class TelegramBotAdapter(BaseAdapter):
         try:
             self.proxy_url = resolve_proxy_url(proxy_url)
             if self.proxy_url:
+                # Probe the listener this adapter actually dials: an explicit
+                # [telegram] proxy_url wins over the [proxy] section, so its
+                # host/port must win here too (otherwise fail-closed refuses
+                # every call while the effective listener is up).
+                parsed = urllib.parse.urlparse(self.proxy_url)
+                if parsed.hostname:
+                    self._proxy_host = parsed.hostname
+                if parsed.port:
+                    self._proxy_port = int(parsed.port)
                 self._opener = build_opener(self.proxy_url)
                 log.info("telegram bot API via proxy %s", redact_proxy_url(self.proxy_url))
             elif self.require_proxy:
