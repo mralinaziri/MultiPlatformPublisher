@@ -91,10 +91,29 @@ class FakePlans:
         return {"code": code, "price_toman": 250000, "active": True}
 
 
+class FakePoller:
+    def __init__(self):
+        self.updates = []
+
+    async def handle_webhook_update(self, update):
+        self.updates.append(update)
+
+
+class FakeTelegram:
+    admin_bot_account_id = 2
+
+
+class FakeConfig:
+    def __init__(self):
+        self.telegram = FakeTelegram()
+
+
 class FakeApp:
     def __init__(self):
         self.bot_collector = FakeBotCollector()
         self.plans = FakePlans()
+        self.config = FakeConfig()
+        self.bot_poller = FakePoller()
 
 
 def test_channel_post_job_reaches_the_collector():
@@ -109,6 +128,19 @@ def test_channel_post_job_reaches_the_collector():
     assert state == "done"
     assert result["message_id"] == 7
     assert app.bot_collector.updates[0]["channel_post"]["message_id"] == 7
+
+
+def test_a_manager_bot_update_goes_to_the_admin_panel():
+    """The manager bot has no sub_bot_configs row; its commands are the panel."""
+    app = FakeApp()
+    update = {"message": {"text": "/panel", "chat": {"id": 5}, "from": {"id": 5}}}
+    state, result = execute(
+        app,
+        {"kind": "bot_update", "payload": {"account_id": 2, "update": update}},
+    )
+    assert state == "done"
+    assert result["route"] == "admin"
+    assert app.bot_poller.updates == [update]
 
 
 def test_an_unknown_job_kind_fails_instead_of_silently_passing():

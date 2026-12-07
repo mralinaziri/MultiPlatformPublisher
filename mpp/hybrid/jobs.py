@@ -11,6 +11,19 @@ class UnsupportedKind(RuntimeError):
     """The cloud asked for work this engine does not implement."""
 
 
+def _manager_account(app) -> int:
+    """The manager bot's account id; its panel is not a sub-bot."""
+    telegram = getattr(getattr(app, "config", None), "telegram", None)
+    return int(getattr(telegram, "admin_bot_account_id", 0) or 0)
+
+
+def _hand_to_admin_panel(app, update: dict[str, Any]) -> None:
+    poller = getattr(app, "bot_poller", None)
+    if poller is None or not hasattr(poller, "handle_webhook_update"):
+        raise UnsupportedKind("the manager bot poller is not running")
+    asyncio.run(poller.handle_webhook_update(update))
+
+
 def _bot_update(app, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     """One Telegram update that needs the local database / MTProto / AI."""
     # Imported lazily: the hybrid layer must not create import cycles with the
@@ -21,6 +34,13 @@ def _bot_update(app, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     update = payload.get("update") or {}
     if not account_id or not isinstance(update, dict) or not update:
         raise UnsupportedKind("bot_update needs account_id and update")
+
+    if account_id == _manager_account(app):
+        # The cloud queues every bot's update as bot_update, and the manager bot
+        # is deliberately not a sub-bot (no sub_bot_configs row); its commands
+        # belong to the admin panel.
+        _hand_to_admin_panel(app, update)
+        return "done", {"account_id": account_id, "route": "admin"}
 
     transport = app.sub_bots.transport_for(account_id)
     if transport is None:
@@ -66,10 +86,7 @@ def _channel_post(app, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
 
 def _admin_update(app, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     update = payload.get("update") or {}
-    poller = getattr(app, "bot_poller", None)
-    if poller is None or not hasattr(poller, "handle_webhook_update"):
-        raise UnsupportedKind("the manager bot poller is not running")
-    asyncio.run(poller.handle_webhook_update(update))
+    _hand_to_admin_panel(app, update)
     return "done", {}
 
 

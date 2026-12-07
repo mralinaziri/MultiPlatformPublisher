@@ -7,6 +7,20 @@
 
 ## [Unreleased] — ۲۰۲۶-۱۲-۰۷
 
+### Fixed — دستورهای ربات مدیر از مسیر ابری بی‌پاسخ می‌ماندند
+
+- مالک گزارش داد `/panel`، `/menu`، `/review` و `/setup` در ربات مدیر پاسخ نمی‌دهند.
+  لاگ موتور دلیل را نشان داد: Jobهای `bot_update` با `mpp.sub_bots.SubBotError: ربات
+  زیرمجموعه پیدا نشد` شکست می‌خوردند، چون Cloud آپدیت هر ربات را (شامل ربات مدیر،
+  account 2) به همان مسیر زیرربات‌ها می‌فرستد و account 2 در `sub_bot_configs` نیست.
+- `mpp/hybrid/jobs.py` حالا اگر `account_id` برابر `telegram.admin_bot_account_id`
+  باشد، آپدیت را به `bot_poller.handle_webhook_update` (پنل مدیریت) می‌دهد؛ مسیر
+  `_admin_update` هم از همان تابع مشترک استفاده می‌کند.
+- **تست واقعی:** `pytest tests/test_hybrid.py -q` → **۸ passed** (تست تازهٔ
+  `test_a_manager_bot_update_goes_to_the_admin_panel`)؛ `ruff check` سبز.
+- بیلد/نصب مجدد Studio (۱۳:۴۱) و وب‌هوک هر ۶ ربات دوباره ثبت شد؛ تأیید پاسخ
+  واقعی `/panel` منتظر تپ بعدی مالک است.
+
 ### Added — انتخاب و اتصال هر پروفایل تونل از صفحهٔ «شبکه و تونل»
 
 - جدول پروفایل‌ها در Studio یک ستون «اقدام» گرفت و هر ردیف دکمهٔ «انتخاب و اتصال»
