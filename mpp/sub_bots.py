@@ -575,7 +575,9 @@ def plan_pay_view(app, plan: dict[str, Any]) -> tuple[str, dict[str, Any], bool]
     if configured:
         lines += [
             f"مبلغ: {int(plan.get('price_toman') or 0):,} تومان",
-            f"شمارهٔ کارت: {settings.get('card_number_fa')}",
+            # LRI/PDI keep the grouped digits left-to-right inside an RTL line;
+            # without them Telegram reverses the four groups.
+            f"شمارهٔ کارت: \u2066{settings.get('card_number_fa')}\u2069",
             f"صاحب حساب: {settings.get('card_owner')}",
             "",
         ]

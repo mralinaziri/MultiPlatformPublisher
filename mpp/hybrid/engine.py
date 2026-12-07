@@ -97,6 +97,7 @@ class HybridEngine:
         self.cfg = service.config
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._syncing = False
         self._started_at = time.monotonic()
         self._beat_at = 0.0
         self._running = 0
@@ -147,17 +148,43 @@ class HybridEngine:
         except Exception:  # noqa: BLE001 - retried on the next cycle
             log.warning("initial cloud sync failed", exc_info=True)
         while not self._stop.is_set():
+            busy = False
             try:
                 now = time.monotonic()
                 if now - self.service.last_sync_at > self.cfg.sync_interval_seconds:
-                    self.service.sync()
+                    self._schedule_sync()
                 if now - self._beat_at > self.cfg.heartbeat_seconds:
                     self._heartbeat()
                     self._beat_at = now
-                self._drain()
+                busy = self._drain()
             except Exception:  # noqa: BLE001 - the loop must survive one bad cycle
                 log.exception("hybrid engine cycle failed")
-            self._stop.wait(max(1.0, self.cfg.claim_interval_seconds))
+            # A queue that just handed out work is usually not empty; claim
+            # again at once instead of sleeping a whole interval per tap.
+            self._stop.wait(0.05 if busy else self._pause())
+
+    def _pause(self) -> float:
+        return max(0.25, float(self.cfg.claim_interval_seconds))
+
+    def _schedule_sync(self) -> None:
+        """Mirror data and re-register webhooks off the update loop.
+
+        ``sync`` talks to the cloud and sets up to one webhook per bot; running
+        it inline held claimed updates back for seconds every sync interval.
+        """
+        if self._syncing:
+            return
+        self._syncing = True
+
+        def run() -> None:
+            try:
+                self.service.sync()
+            except Exception:  # noqa: BLE001 - retried on the next interval
+                log.warning("cloud sync failed", exc_info=True)
+            finally:
+                self._syncing = False
+
+        threading.Thread(target=run, name="hybrid-sync", daemon=True).start()
 
     def _heartbeat(self) -> None:
         try:
@@ -191,18 +218,21 @@ class HybridEngine:
             self.service.last_error = str(exc)[:300]
             log.debug("heartbeat failed: %s", exc)
 
-    def _drain(self) -> None:
+    def _drain(self) -> bool:
+        """Claim and run one batch; ``True`` when the queue had work."""
         try:
             answer = self.service.client.claim(self.cfg.claim_batch)
         except Exception as exc:  # noqa: BLE001
             self.service.cloud_state = "offline"
             self.service.last_error = str(exc)[:300]
-            return
+            return False
         self.service.cloud_state = "online"
-        for job in answer.get("jobs") or []:
+        jobs = answer.get("jobs") or []
+        for job in jobs:
             if self._stop.is_set():
-                return
+                return False
             self._execute(job)
+        return bool(jobs)
 
     def _execute(self, job: dict[str, Any]) -> None:
         job_id = str(job.get("job_id") or "").strip()

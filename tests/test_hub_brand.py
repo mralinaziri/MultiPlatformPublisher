@@ -563,32 +563,48 @@ def test_exam_buy_shows_the_four_amounts_and_the_owner_card(app):
 
     asyncio.run(bot.hub.handle_callback(_callback("hub:exam:buy", CUSTOMER_ID)))
     markup = recorder.markup_text(CUSTOMER_ID)
-    for amount in ("250,000", "500,000", "750,000", "1,000,000"):
+    # The four steps are priced in rial, not toman.
+    for amount in ("2,500,000", "5,000,000", "7,500,000", "10,000,000"):
         assert amount in markup, amount
+    assert "ریال" in markup and "تومان" not in markup
 
-    asyncio.run(bot.hub.handle_callback(_callback("hub:exam:amt:500000", CUSTOMER_ID)))
+    asyncio.run(bot.hub.handle_callback(_callback("hub:exam:amt:5000000", CUSTOMER_ID)))
     text = recorder.texts[-1]
-    assert "500,000" in text
-    assert app.payments.settings()["card_number_fa"] in text
+    assert "5,000,000" in text and "ریال" in text
+    # The card is one tap-to-copy code entity in the plain digits, so an RTL
+    # client cannot reverse its groups and a tap copies it exactly.
+    assert "<code>6104337380460277</code>" in text
     assert "علی نظیری" in text
+    copy_buttons = [
+        button
+        for row in recorder.markup(CUSTOMER_ID)["inline_keyboard"]
+        for button in row
+        if button.get("copy_text")
+    ]
+    assert copy_buttons
+    assert copy_buttons[0]["copy_text"] == {"text": "6104337380460277"}
     # The next picture from this chat is the receipt of that amount.
     draft = app.hub.draft(CUSTOMER_ID)
     assert draft["step"] == "exam:receipt"
-    assert draft["data"]["amount"] == 500000
+    assert draft["data"]["amount"] == 5_000_000
 
 
-def test_exam_apk_asks_for_name_and_grade_then_tells_the_owner(app):
+def test_exam_apk_asks_for_name_family_and_grade_then_tells_the_owner(app):
     bot, recorder = _bot(app)
 
     asyncio.run(bot.hub.handle_callback(_callback("hub:exam:apk", CUSTOMER_ID)))
-    assert "نام و نام خانوادگی" in recorder.texts[-1]
+    assert "نام کوچک" in recorder.texts[-1]
 
-    asyncio.run(bot.handle_update({"message": _message("رضا محمدی", CUSTOMER_ID)}))
+    asyncio.run(bot.handle_update({"message": _message("رضا", CUSTOMER_ID)}))
+    assert "نام خانوادگی" in recorder.texts[-1]
+
+    asyncio.run(bot.handle_update({"message": _message("محمدی", CUSTOMER_ID)}))
     assert "مقطع تحصیلی" in recorder.texts[-1]
 
     asyncio.run(bot.handle_update({"message": _message("دوازدهم", CUSTOMER_ID)}))
     owner_text = "\n".join(recorder.to(ADMIN_ID))
-    assert "رضا محمدی" in owner_text
+    assert "نام: رضا" in owner_text
+    assert "نام خانوادگی: محمدی" in owner_text
     assert "دوازدهم" in owner_text
     assert "APK" in owner_text
     assert app.hub.draft(CUSTOMER_ID) is None
@@ -598,7 +614,7 @@ def test_exam_apk_asks_for_name_and_grade_then_tells_the_owner(app):
 def test_exam_receipt_photo_reaches_the_owner(app):
     app.payments.save_settings(card_number="6104337380460277", card_owner="علی نظیری")
     bot, recorder = _bot(app)
-    asyncio.run(bot.hub.handle_callback(_callback("hub:exam:amt:250000", CUSTOMER_ID)))
+    asyncio.run(bot.hub.handle_callback(_callback("hub:exam:amt:2500000", CUSTOMER_ID)))
 
     photo = {
         "message": {
@@ -610,6 +626,6 @@ def test_exam_receipt_photo_reaches_the_owner(app):
     }
     asyncio.run(bot.handle_update(photo))
     captions = [text for chat, text in recorder.sent if chat == ADMIN_ID]
-    assert any("رسید شارژ امتحان یار" in text and "250,000" in text for text in captions)
+    assert any("رسید شارژ امتحان یار" in text and "2,500,000" in text for text in captions)
     assert app.hub.draft(CUSTOMER_ID) is None
     assert "رسید دریافت شد" in recorder.to(CUSTOMER_ID)[-1]

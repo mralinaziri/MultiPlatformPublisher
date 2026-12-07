@@ -275,7 +275,9 @@ class CloudConfig:
     engine_secret: str = ""
     admin_token: str = ""
     heartbeat_seconds: float = 20.0
-    claim_interval_seconds: float = 3.0
+    # The claim endpoint is the only call an idle engine makes; one second keeps
+    # a hub tap under about two seconds end to end (~86k requests a day).
+    claim_interval_seconds: float = 1.0
     claim_batch: int = 10
     sync_interval_seconds: float = 300.0
     request_timeout: float = 15.0
@@ -533,7 +535,7 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
                 5.0, _as_float(cloud.get("heartbeat_seconds"), 20.0)
             ),
             claim_interval_seconds=max(
-                1.0, _as_float(cloud.get("claim_interval_seconds"), 3.0)
+                0.5, _as_float(cloud.get("claim_interval_seconds"), 1.0)
             ),
             claim_batch=max(1, min(25, _as_int(cloud.get("claim_batch"), 10))),
             sync_interval_seconds=max(

@@ -9,6 +9,7 @@ inline keyboards and the two notices (owner / customer).
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import os
 import re
@@ -93,9 +94,12 @@ PHOTO_STEPS = (
 )
 
 # The exam helper's two doors: a top-up (four amounts) and the APK request.
-EXAM_AMOUNTS: tuple[int, ...] = (250_000, 500_000, 750_000, 1_000_000)
+# The owner prices the top-ups in rial: the 250/500/750/1000 thousand toman
+# steps are 2,500,000 through 10,000,000 rial.
+EXAM_AMOUNTS: tuple[int, ...] = (2_500_000, 5_000_000, 7_500_000, 10_000_000)
 EXAM_PAY_STEP = "exam:receipt"
 EXAM_NAME_STEP = "exam:name"
+EXAM_FAMILY_STEP = "exam:family"
 EXAM_GRADE_STEP = "exam:grade"
 
 CONTENT_LABELS: dict[str, str] = {
@@ -227,12 +231,17 @@ class HubUI:
         return self.bot.app
 
     async def _show(self, chat_id: Any, message_id: Any, text: str,
-                    keyboard: dict[str, Any] | None) -> None:
+                    keyboard: dict[str, Any] | None,
+                    parse_mode: str | None = None) -> bool:
         if message_id:
-            edited = await self.bot.edit_message(chat_id, int(message_id), text, keyboard)
+            edited = await self.bot.edit_message(
+                chat_id, int(message_id), text, keyboard, parse_mode=parse_mode
+            )
             if edited:
-                return
-        await self.bot.send(chat_id, text, reply_markup=keyboard)
+                return True
+        return await self.bot.send(
+            chat_id, text, reply_markup=keyboard, parse_mode=parse_mode
+        ) is not None
 
     async def _notify_owners(self, text: str,
                              keyboard: dict[str, Any] | None = None) -> int:
@@ -1017,7 +1026,7 @@ class HubUI:
         rows: list[list[dict[str, Any]]] = []
         for index in range(0, len(EXAM_AMOUNTS), 2):
             rows.append(_buttons(tuple(
-                (f"💳 {money(amount)} تومان", f"hub:exam:amt:{amount}")
+                (f"💳 {money(amount)} ریال", f"hub:exam:amt:{amount}")
                 for amount in EXAM_AMOUNTS[index:index + 2]
             )))
         rows += [
@@ -1038,18 +1047,22 @@ class HubUI:
             except Exception:  # noqa: BLE001 - a missing card is handled below
                 settings = {}
         value = int(amount or 0)
-        parts = [f"💳 شارژ {money(value)} تومانی امتحان یار", ""]
+        parts = [f"💳 شارژ {money(value)} ریالی امتحان یار", ""]
         configured = bool(str(settings.get("card_number") or "").strip())
+        card_digits = ""
         if configured:
-            card = str(settings.get("card_number_fa") or settings["card_number"])
+            card_digits = re.sub(r"\D", "", str(settings["card_number"]))
             parts += [
-                f"مبلغ قابل واریز: {money(value)} تومان",
-                f"شمارهٔ کارت: {card}",
-                f"صاحب حساب: {str(settings.get('card_owner') or '—')}",
+                f"مبلغ قابل واریز: {money(value)} ریال",
+                # A <code> entity is one tap to copy in every Telegram client,
+                # and the bare digits keep their order inside an RTL message
+                # (a grouped number used to come out group-reversed).
+                f"شمارهٔ کارت: <code>{card_digits}</code>",
+                f"صاحب حساب: {html.escape(str(settings.get('card_owner') or '—'))}",
                 "",
             ]
             if str(settings.get("instructions") or "").strip():
-                parts += [str(settings["instructions"]).strip(), ""]
+                parts += [html.escape(str(settings["instructions"]).strip()), ""]
             parts += [
                 "📸 پس از واریز، تصویر رسید را همین‌جا بفرست.",
                 "رسید برای مدیر فرستاده می‌شود و پس از تایید، حساب شارژ می‌شود.",
@@ -1061,24 +1074,40 @@ class HubUI:
                 "⚠️ شمارهٔ کارت هنوز تنظیم نشده است؛ چند دقیقهٔ دیگر دوباره "
                 "امتحان کن یا با پشتیبانی هماهنگ کن."
             )
-        rows = [
+        rows: list[list[dict[str, Any]]] = []
+        if card_digits:
+            rows.append([{
+                "text": "📋 کپی شمارهٔ کارت",
+                "copy_text": {"text": card_digits},
+            }])
+        rows += [
             _buttons((("⬅️ انتخاب مبلغ دیگر", "hub:exam:buy"),)),
             _buttons((("⬅️ امتحان یار", "hub:exam"),)),
             _buttons(BACK_ROW),
         ]
-        await self._show(chat_id, message_id, _clip("\n".join(parts)), _kb(rows))
+        body = _clip("\n".join(parts))
+        sent = await self._show(
+            chat_id, message_id, body, _kb(rows), parse_mode="HTML"
+        )
+        if not sent and card_digits:
+            # An older Bot API may refuse the copy button; the <code> entity
+            # alone is already tap-to-copy, so the card still reaches the chat.
+            plain = [
+                row for row in rows
+                if not any("copy_text" in button for button in row)
+            ]
+            await self._show(chat_id, message_id, body, _kb(plain), parse_mode="HTML")
 
     async def ask_exam_name(self, chat_id: Any, user_id: Any,
                             message_id: Any = None) -> None:
-        """Start the APK request: the name, then the grade, then nothing to do."""
+        """Start the APK request: name, family name, grade, then nothing."""
         service = self.service
         if service is not None:
             service.save_draft(user_id, EXAM_NAME_STEP, {})
         await self._show(
             chat_id, message_id,
             "📱 دانلود APK امتحان یار\n\n"
-            "برای اینکه فایل درست برایت آماده شود، اول نام و نام خانوادگی‌ات "
-            "را بنویس.",
+            "برای اینکه فایل درست برایت آماده شود، اول نام کوچک‌ات را بنویس.",
             _kb([
                 _buttons((("⬅️ امتحان یار", "hub:exam"),)),
                 _buttons(BACK_ROW),
@@ -1115,10 +1144,20 @@ class HubUI:
             )
             return
         if step == EXAM_NAME_STEP:
-            if len(value) < 3:
-                await self.bot.send(chat_id, "نام را کامل‌تر بنویس (حداقل ۳ نویسه).")
+            if len(value) < 2:
+                await self.bot.send(chat_id, "نام را کامل‌تر بنویس (حداقل ۲ نویسه).")
                 return
             data["name"] = value[:120]
+            service.save_draft(user_id, EXAM_FAMILY_STEP, data)
+            await self.bot.send(chat_id, "👨‍👩‍👦 حالا نام خانوادگی‌ات را بنویس.")
+            return
+        if step == EXAM_FAMILY_STEP:
+            if len(value) < 2:
+                await self.bot.send(
+                    chat_id, "نام خانوادگی را کامل‌تر بنویس (حداقل ۲ نویسه)."
+                )
+                return
+            data["family"] = value[:120]
             service.save_draft(user_id, EXAM_GRADE_STEP, data)
             await self.bot.send(
                 chat_id,
@@ -1143,20 +1182,23 @@ class HubUI:
         ).strip()
         username = str(user.get("username") or "")
         name = str(data.get("name") or "").strip()
+        family = str(data.get("family") or "").strip()
         grade = str(data.get("grade") or "").strip()
+        person = " ".join(part for part in (name, family) if part)
         try:
             item = service.add_message(
                 "exam_apk", user_id,
-                f"درخواست فایل APK امتحان یار\nنام: {name}\nمقطع: {grade}",
+                "درخواست فایل APK امتحان یار\n"
+                f"نام: {name}\nنام خانوادگی: {family}\nمقطع: {grade}",
                 chat_id=chat_id, username=username, full_name=full_name,
-                subject=f"{name} — {grade}"[:120],
+                subject=f"{person} — {grade}"[:120],
             )
         except ValueError as exc:
             await self.bot.send(chat_id, f"ثبت نشد: {exc}")
             return
         await self._notify_owners(
             "📱 درخواست APK امتحان یار\n\n"
-            f"نام: {name}\nمقطع: {grade}\n"
+            f"نام: {name}\nنام خانوادگی: {family}\nمقطع: {grade}\n"
             f"از: {full_name or '—'}"
             + (f" / @{username}" if username else "")
             + f" (id {user_id})",
@@ -1185,16 +1227,16 @@ class HubUI:
         try:
             service.add_message(
                 "exam_receipt", user_id,
-                f"رسید شارژ امتحان یار — {money(amount)} تومان",
+                f"رسید شارژ امتحان یار — {money(amount)} ریال",
                 chat_id=chat_id, username=username, full_name=full_name,
-                subject=f"شارژ {money(amount)} تومان"[:120],
+                subject=f"شارژ {money(amount)} ریال"[:120],
                 contact_value=file_id,
             )
         except ValueError:
             log.debug("exam receipt row was not stored", exc_info=True)
         caption = _clip(
             "🧾 رسید شارژ امتحان یار\n\n"
-            f"مبلغ: {money(amount)} تومان\n"
+            f"مبلغ: {money(amount)} ریال\n"
             f"از: {full_name or '—'}"
             + (f" / @{username}" if username else "")
             + f" (id {user_id})",
