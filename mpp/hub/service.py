@@ -249,6 +249,10 @@ CONTENT_DEFAULTS: dict[str, str] = {
     ),
     "order_ack_note": "بعد از ثبت، وضعیت سفارش را از همین ربات می‌بینید.",
     "takhfifan_feed_url": "",
+    # The exam helper is an outside system: the owner stores its address
+    # (@username or a full URL) and the menu turns it into a link button.
+    "exam_url": "",
+    "exam_note": "",
 }
 
 PRODUCT_DEFAULTS: tuple[dict[str, Any], ...] = (

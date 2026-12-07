@@ -127,6 +127,26 @@ def test_new_user_start_lands_on_the_brand_identity_only(app):
     assert app.payments.find_customer(CUSTOMER_ID) is None
 
 
+def test_exam_helper_sits_on_the_fourth_row_and_opens_the_stored_link(app):
+    """Row four is «امتحان یار»: one full-width door to an outside system."""
+    bot, recorder = _bot(app)
+    asyncio.run(bot.handle_update({"message": _message("/start", CUSTOMER_ID)}))
+
+    keyboard = recorder.markup(CUSTOMER_ID)["inline_keyboard"]
+    assert len(keyboard) == 4
+    assert [button["text"] for button in keyboard[3]] == ["📝 امتحان یار"]
+
+    # Without an address it explains itself instead of showing a dead button.
+    asyncio.run(bot.hub.handle_callback(_callback("hub:exam", CUSTOMER_ID)))
+    assert "لینک امتحان یار هنوز تنظیم نشده است" in recorder.texts[-1]
+    assert "\"url\"" not in recorder.markup_text(CUSTOMER_ID)
+
+    # A bare @username is enough: the owner need not paste a full URL.
+    app.hub.set_content("exam_url", "@emtehanyar_bot", actor="owner:1")
+    asyncio.run(bot.hub.handle_callback(_callback("hub:exam", CUSTOMER_ID)))
+    assert "https://t.me/emtehanyar_bot" in recorder.markup_text(CUSTOMER_ID)
+
+
 # ------------------------------------------------- 2) a second /start
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import time
 from typing import Any
 
@@ -43,6 +44,10 @@ MAIN_ROWS: tuple[tuple[tuple[str, str], ...], ...] = (
     (("🏷 تخفیفان", "hub:takhfifan"), ("✈️ سامانه فورواردر", "hub:fwd")),
     (("💬 ارتباط با من", "hub:contact"), ("🐙 GitHub من", "hub:github")),
 )
+# Row four: the exam helper, alone and full width under the six sections.
+# It opens an external system, so it becomes a real link only once the owner
+# stores one (admin content → «لینک امتحان یار»).
+MAIN_WIDE: tuple[tuple[str, str], ...] = (("📝 امتحان یار", "hub:exam"),)
 # Utility, not a product: the owner-only door on its own row. Cooperation
 # lives inside the forwarder section, and the notification switch is gone.
 MAIN_EXTRA = (("⚙️ پنل مدیریت", "hub:adm"),)
@@ -61,6 +66,7 @@ ACTIVITY_BY_ACTION: dict[str, str] = {
     "coop": "cooperation",
     "contact": "contact",
     "github": "github",
+    "exam": "exam",
 }
 
 SECTION_LABELS: dict[str, str] = {
@@ -73,6 +79,7 @@ SECTION_LABELS: dict[str, str] = {
     "cooperation": "همکاری با ما",
     "contact": "ارتباط با من",
     "github": "GitHub",
+    "exam": "امتحان یار",
 }
 BACK_ROW = (("⬅️ بازگشت", "hub:home"),)
 ADMIN_BACK = ("⬅️ بازگشت", "hub:adm")
@@ -103,6 +110,8 @@ CONTENT_LABELS: dict[str, str] = {
     "cooperation_intro": "متن همکاری با ما",
     "cooperation_offers": "شکل‌های همکاری",
     "cooperation_ack_note": "متن پس از ثبت درخواست همکاری",
+    "exam_url": "لینک امتحان یار (@username یا https://…)",
+    "exam_note": "معرفی امتحان یار",
 }
 
 PORTFOLIO_FIELDS: dict[str, str] = {
@@ -159,6 +168,30 @@ def _clip(text: str, limit: int = 3800) -> str:
 
 def _kb(rows: list[list[dict[str, Any]]]) -> dict[str, Any]:
     return {"inline_keyboard": rows}
+
+
+_USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{4,31}$")
+
+
+def external_link(value: Any) -> str:
+    """Read the owner's stored address as a tappable URL.
+
+    A full http(s) address, ``t.me/<name>`` and a bare ``@username`` all work,
+    because the owner types whichever they have; anything else yields no
+    button rather than one that goes nowhere.
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    candidate = raw
+    if candidate.lower().startswith("t.me/"):
+        candidate = "https://" + candidate
+    if is_http_url(candidate):
+        return candidate
+    username = raw.lstrip("@").strip()
+    if _USERNAME_RE.match(username):
+        return f"https://t.me/{username}"
+    return ""
 
 
 def _buttons(pairs) -> list[dict[str, str]]:
@@ -264,6 +297,8 @@ class HubUI:
 
     def _main_rows(self, user_id: Any) -> list[list[dict[str, Any]]]:
         rows = [[*_buttons(group)] for group in MAIN_ROWS]
+        if MAIN_WIDE:
+            rows.append(_buttons(MAIN_WIDE))
         extra = list(MAIN_EXTRA)
         if not self.is_admin(user_id):
             extra = [pair for pair in extra if pair[1] != "hub:adm"]
@@ -931,6 +966,32 @@ class HubUI:
             _buttons((("⬅️ فورواردر", "hub:fwd"),)),
             _buttons(BACK_ROW),
         ]
+        await self._show(chat_id, message_id, _clip("\n".join(parts)), _kb(rows))
+
+    async def show_exam(self, chat_id: Any, message_id: Any = None) -> None:
+        """The exam helper door: the owner's note and one external link.
+
+        Nothing is registered and no funnel starts here; the button is a plain
+        URL so a tap leaves for the owner's own system.
+        """
+        service = self.service
+        content = service.content() if service else {}
+        parts = ["📝 امتحان یار", ""]
+        note = (content.get("exam_note") or "").strip()
+        if note:
+            parts += [note, ""]
+        url = external_link(content.get("exam_url"))
+        if url:
+            parts.append("برای ورود، دکمهٔ زیر را بزن.")
+        else:
+            parts.append(
+                "لینک امتحان یار هنوز تنظیم نشده است؛ از «⚙️ پنل مدیریت» → "
+                "محتوا می‌شود آن را اضافه کرد."
+            )
+        rows: list[list[dict[str, Any]]] = []
+        if url:
+            rows.append([{"text": "🚀 ورود به امتحان یار", "url": url}])
+        rows.append(_buttons(BACK_ROW))
         await self._show(chat_id, message_id, _clip("\n".join(parts)), _kb(rows))
 
     # ------------------------------------------------------------- products
@@ -1885,6 +1946,9 @@ class HubUI:
             return True
         if action == "github":
             await self.show_github(chat_id, message_id)
+            return True
+        if action == "exam":
+            await self.show_exam(chat_id, message_id)
             return True
         if action == "contact":
             if args[:1] == ["msg"]:

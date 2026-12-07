@@ -141,10 +141,12 @@ def test_start_shows_the_six_sections_of_the_owner_card(app):
     )
     positions = [menu.index(label) for label in labels]
     assert positions == sorted(positions)
-    # The card's layout exactly: three rows of two buttons.
+    # The card's layout exactly: three rows of two buttons, then the exam
+    # helper alone across the fourth row.
     keyboard = recorder.markups[-1]["inline_keyboard"]
-    assert len(keyboard) == 3
-    assert all(len(row) == 2 for row in keyboard)
+    assert len(keyboard) == 4
+    assert all(len(row) == 2 for row in keyboard[:3])
+    assert [row["text"] for row in keyboard[3]] == ["📝 امتحان یار"]
     # Cooperation left the main menu for the forwarder, the bell is gone, and
     # the admin entry is never offered to a customer.
     assert "همکاری با ما" not in menu
