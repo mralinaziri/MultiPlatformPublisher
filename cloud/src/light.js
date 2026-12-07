@@ -9,6 +9,11 @@ import { enqueueJob } from "./engine.js";
 const SUPPORT_FALLBACK = "https://t.me/alinaziribot";
 const PAY_TTL_SECONDS = 900;
 
+// The edge cannot read the desktop database, so a button it does not own is
+// handed to the engine. A user must never tap and see nothing at all.
+const OFFLINE_NOTE =
+  "⏳ این بخش روی سیستم پردازش اجرا می‌شود و همین حالا آفلاین است؛ به محض آنلاین شدن پاسخ می‌آید.";
+
 function configOf(bot) {
   try {
     const value = JSON.parse(bot.config_json || "{}");
@@ -181,6 +186,35 @@ async function armedPlan(env, botKey, userId, now) {
   return item;
 }
 
+function offlineMarkup(supportUrl) {
+  return {
+    inline_keyboard: [[{ text: "💬 پشتیبانی رسمی", url: supportUrl || SUPPORT_FALLBACK }]],
+  };
+}
+
+/**
+ * What one configured button shows, computed at the edge when possible.
+ * Returns null when the answer lives on the desktop (AI, orders, receipts).
+ */
+async function buttonView(env, config, button, userId) {
+  const action = String(button.action || "");
+  if (action === "menu") return menuView(config, button.target);
+  if (action === "plans") return plansView(env);
+  if (action === "status") return { text: await customerView(env, userId), markup: null };
+  if (action === "url" && button.target) {
+    return { text: `${button.label}\n${button.target}`, markup: null };
+  }
+  if (action === "help") {
+    const payments = await paymentsRow(env);
+    return {
+      text: "🤝 همکاری و تبلیغ\nبرای پیوستن به تیم همکاری، با پشتیبانی در ارتباط باش.",
+      markup: offlineMarkup(payments.support_url),
+    };
+  }
+  const body = stripHtml(button.response || "");
+  return body ? { text: body, markup: null } : null;
+}
+
 function isPhoto(message) {
   if (Array.isArray(message.photo) && message.photo.length) return true;
   const document = message.document || {};
@@ -241,41 +275,25 @@ export async function handleTelegramUpdate(env, bot, update, engineOnline) {
         (item) => item && item.id === data.slice(3),
       );
       if (button) {
-        if (button.action === "menu") {
-          const view = menuView(config, button.target);
-          if (view) await sendText(env, bot, chatId, view.text, view.markup);
-          return { handled: true };
-        }
-        if (button.action === "plans") {
-          const view = await plansView(env);
+        const view = await buttonView(env, config, button, userId);
+        if (view && String(view.text || "").trim()) {
           await sendText(env, bot, chatId, view.text, view.markup);
           return { handled: true };
         }
-        if (button.action === "status") {
-          await sendText(env, bot, chatId, await customerView(env, userId));
-          return { handled: true };
-        }
-        if (button.action === "url") {
-          await sendText(env, bot, chatId, `${button.label}\n${button.target}`);
-          return { handled: true };
-        }
-        if (button.action === "help") {
+        // A button with no edge answer used to send an empty message, which
+        // Telegram rejects: the tap looked dead. Hand it to the desktop and
+        // say what is happening when the PC is away.
+        const jobId = await enqueueJob(env, {
+          kind: "bot_update",
+          botKey: bot.bot_key,
+          accountId: bot.account_id,
+          payload: { account_id: bot.account_id, update },
+        });
+        if (!engineOnline) {
           const payments = await paymentsRow(env);
-          await sendText(
-            env,
-            bot,
-            chatId,
-            "🤝 همکاری و تبلیغ\nبرای پیوستن به تیم همکاری، با پشتیبانی در ارتباط باش.",
-            {
-              inline_keyboard: [
-                [{ text: "💬 پشتیبانی", url: payments.support_url || SUPPORT_FALLBACK }],
-              ],
-            },
-          );
-          return { handled: true };
+          await sendText(env, bot, chatId, OFFLINE_NOTE, offlineMarkup(payments.support_url));
         }
-        await sendText(env, bot, chatId, String(button.response || ""));
-        return { handled: true };
+        return { enqueued: jobId };
       }
     }
     // Helper flow, receipt approval callbacks and anything custom: desktop.
@@ -346,6 +364,25 @@ export async function handleTelegramUpdate(env, bot, update, engineOnline) {
   const text = String(message.text || "").trim();
   if (!text || chatType !== "private") return { handled: true };
   const command = text.startsWith("/") ? text.split(/[\s@]/)[0].toLowerCase() : "";
+
+  // A reply-keyboard button («منوی اصلی») arrives as plain text, not as a
+  // command or a callback. Without this it fell through to the desktop, so the
+  // bot looked deaf while the PC was away.
+  if (!command) {
+    const replyButton = (config.buttons || []).find(
+      (item) =>
+        item &&
+        String(item.keyboard || "inline") === "reply" &&
+        String(item.label || "").trim() === text,
+    );
+    if (replyButton) {
+      const view = await buttonView(env, config, replyButton, userId);
+      if (view && String(view.text || "").trim()) {
+        await sendText(env, bot, chatId, view.text, view.markup);
+        return { handled: true };
+      }
+    }
+  }
 
   if (command === "/start") {
     // Only a sub-bot with a stored brand menu can be greeted here. The manager

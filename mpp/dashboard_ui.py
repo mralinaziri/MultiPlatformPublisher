@@ -795,7 +795,7 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
           </div>
         </div>
         <div class="panel">
-          <div class="head"><b>ربات‌های زیرمجموعه</b><button class="btn sm primary" data-act="subbot-start-all">▶️ روشن کردن همه ربات‌ها</button><button class="btn sm" data-act="subbot-branding-sync">♻️ همگام‌سازی متن رسمی</button><span class="note" id="subBotsCount">—</span></div>
+          <div class="head"><b>ربات‌های زیرمجموعه</b><button class="btn sm primary" data-act="subbot-start-all">▶️ روشن کردن همه ربات‌ها</button><button class="btn sm" data-act="subbot-branding-sync">♻️ همگام‌سازی متن رسمی</button><button class="btn sm" data-act="subbot-profile-apply">🎭 اعمال نام و عکس پروفایل</button><span class="note" id="subBotsCount">—</span></div>
           <div class="table-wrap"><table><thead><tr><th>#</th><th>ربات</th><th>وضعیت</th><th>پاسخ هوشمند</th><th>Polling</th><th>منو/دکمه</th><th>پاسخ‌ها</th><th>خطا</th><th>عملیات</th></tr></thead><tbody id="subBotBody"></tbody></table></div>
         </div>
         <div class="panel" id="subbotEditorPanel" style="display:none">
@@ -2134,6 +2134,19 @@ async function handleAct(act,el){
       const res=r.result||{};
       const errors=rows(res.errors);
       toast(num(res.running||0)+' از '+num(res.total||0)+' ربات در حال اجراست'+(errors.length?' — '+esc(errors[0]):''),res.running?'ok':'warn');
+      await refresh();return;
+    }
+    if(act==='subbot-profile-apply'){
+      if(!confirm('نام، بیو و عکس پروفایل ربات‌ها روی تلگرام اعمال شود؟')) return;
+      const r=await post('/api/console/sub-bot-profile-apply',{});
+      const res=r.result||{};
+      const done=(res.applied||[]).length;
+      const failed=rows(res.failed);
+      const photoIssue=(res.applied||[]).filter(x=>x.photo_error).length;
+      let msg=num(done)+' ربات پروفایل گرفت';
+      if(photoIssue) msg+=' — عکس '+num(photoIssue)+' ربات اعمال نشد';
+      if(failed.length) msg+=' — خطا: '+esc(String(failed[0].error||''));
+      toast(msg,res.ok&&!failed.length?'ok':'warn');
       await refresh();return;
     }
     if(act==='subbot-branding-sync'){

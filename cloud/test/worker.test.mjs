@@ -412,3 +412,95 @@ test("cron returns expired leases to the queue without duplicating work", async 
   const job = await env.MPP_DB.prepare("SELECT state FROM jobs WHERE job_id='j2'").first();
   assert.equal(job.state, "queued");
 });
+
+async function syncButtons(env, buttons) {
+  const synced = await worker.fetch(
+    await signedRequest(env, "/engine/sync", {
+      bots: [
+        {
+          account_id: 5,
+          username: "alinaziri11bot",
+          token: "123:ABC",
+          enabled: true,
+          config: {
+            welcome: "<b>سلام</b> به ربات",
+            menus: [{ id: "main", title: "منو", text: "یک گزینه انتخاب کن" }],
+            buttons,
+          },
+        },
+      ],
+      payments: { support_url: "https://t.me/alinaziribot", configured: true },
+    }),
+    env,
+    makeCtx(),
+  ).then((response) => response.json());
+  return synced.bots[0];
+}
+
+test("a reply-keyboard menu button is answered at the edge", async () => {
+  // «🏠 منوی اصلی» is sent as plain text: it is neither a command nor a
+  // callback, so it used to wait for the desktop and look like a dead button.
+  const env = makeEnv();
+  const bot = await syncButtons(env, [
+    { id: "panel", label: "🏠 منوی اصلی", action: "menu", target: "main", keyboard: "reply" },
+  ]);
+  const telegram = fakeTelegram();
+  try {
+    const ctx = makeCtx();
+    const response = await worker.fetch(
+      await webhookRequest(env, bot.bot_key, bot.secret_token, {
+        update_id: 30,
+        message: {
+          message_id: 3,
+          from: { id: 248157325, first_name: "Ali" },
+          chat: { id: 248157325, type: "private" },
+          text: "🏠 منوی اصلی",
+        },
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(response.status, 200);
+    await Promise.all(ctx.waits);
+    const texts = telegram.sentTexts();
+    assert.equal(texts.length, 1);
+    assert.match(texts[0].body.text, /یک گزینه انتخاب کن/);
+  } finally {
+    telegram.restore();
+  }
+});
+
+test("a button with no edge answer is queued and never answered with silence", async () => {
+  const env = makeEnv();
+  const bot = await syncButtons(env, [
+    { id: "ai", label: "🤖 دستیار", action: "ai", keyboard: "inline" },
+  ]);
+  const telegram = fakeTelegram();
+  try {
+    const ctx = makeCtx();
+    const response = await worker.fetch(
+      await webhookRequest(env, bot.bot_key, bot.secret_token, {
+        update_id: 31,
+        callback_query: {
+          id: "cb-1",
+          from: { id: 248157325, first_name: "Ali" },
+          data: "sb:ai",
+          message: { message_id: 4, chat: { id: 248157325, type: "private" } },
+        },
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(response.status, 200);
+    await Promise.all(ctx.waits);
+    const texts = telegram.sentTexts();
+    assert.ok(texts.every((item) => String(item.body.text || "").trim() !== ""));
+    assert.ok(texts.some((item) => /آفلاین/.test(item.body.text)));
+    const job = await env.MPP_DB.prepare(
+      "SELECT kind, account_id FROM jobs WHERE kind='bot_update' LIMIT 1",
+    ).first();
+    assert.equal(job.account_id, 5);
+  } finally {
+    telegram.restore();
+  }
+});

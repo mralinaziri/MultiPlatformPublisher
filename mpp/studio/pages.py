@@ -341,7 +341,8 @@ class SubBotsPage(BasePage):
         self.btn_toggle = _button("توقف/شروع پاسخ‌گویی", self._toggle_enabled, kind="NavMini")
         self.btn_ai = _button("سوییچ دستیار هوشمند", self._toggle_ai, kind="PrimaryButton")
         self.btn_sync = _button("همگام‌سازی متن رسمی", self._sync_branding, kind="NavMini")
-        for button in (self.btn_toggle, self.btn_ai, self.btn_sync):
+        self.btn_profile = _button("اعمال نام و عکس پروفایل", self._apply_profile, kind="NavMini")
+        for button in (self.btn_toggle, self.btn_ai, self.btn_sync, self.btn_profile):
             toolbar.addWidget(button)
         toolbar.addStretch(1)
         self.selection_hint = widgets.label("برای عملیات، یک ردیف را انتخاب کنید.", "MutedSmall")
@@ -397,6 +398,17 @@ class SubBotsPage(BasePage):
     def _sync_branding(self) -> None:
         self.ctx.run_action(
             "همگام‌سازی متن رسمی", lambda: self.ctx.app.sub_bots.sync_branding()
+        )
+
+    def _apply_profile(self) -> None:
+        """Name, bio, about and the picture, pushed to every sub-bot.
+
+        The profile lives in the config, but Telegram only wears it after this
+        call; without a button it never ran, which looked like the pictures
+        were ignored.
+        """
+        self.ctx.run_action(
+            "اعمال پروفایل ربات‌ها", lambda: self.ctx.app.sub_bots.apply_profile()
         )
 
     def apply(self, snapshot: dict[str, Any]) -> None:

@@ -1309,6 +1309,8 @@ class DashboardServer:
                         }
                     elif action == "sub-bot-branding-sync":
                         result = app.sub_bots.sync_branding()
+                    elif action == "sub-bot-profile-apply":
+                        result = app.sub_bots.apply_profile()
                     elif action == "sub-bot-start-all":
                         result = app.sub_bots.run_enabled()
                     elif action == "ui-preferences":
