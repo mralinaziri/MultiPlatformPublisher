@@ -42,6 +42,7 @@
 | بکاپ رمزنگاری‌شده + بازگردانی | `IMPLEMENTED` | `mpp/backup/` |
 | رابط‌ها: ربات مدیر، کنسول وب، دسکتاپ، CLI | `IMPLEMENTED` | `mpp/admin/`, `mpp/dashboard.py`, `mpp/cli.py` |
 | **مرکز برند (هاب)** | `TESTED` | `mpp/hub/`, `tests/test_hub.py`, `tests/test_hub_brand.py` — commit `ac525ee` |
+| ردیف چهارم منو + امتحان یار | `IMPLEMENTED` (تست خودکار سبز، در چت واقعی دیده نشده) | `MAIN_WIDE`/`hub:exam` با خرید اشتراک (۲۵۰/۵۰۰/۷۵۰/۱۰۰۰ هزار تومان، کارت از تنظیمات پرداخت، رسید عکس به `admin_ids`) و دانلود APK (نام + مقطع → صندوق `exam_apk`) — commit `44b8e13`؛ `pytest tests/test_hub_brand.py -q` → ۲۳ passed |
 | **خرید درون هر ربات + رسید به مالک** | `TESTED` | `plans_view`/`handle_receipt_photo` در `mpp/sub_bots.py`، `AdminBot.send_receipt_card`، تحویل تصمیم با `SubBotService.send_to`، `tests/test_subbot_purchase.py` — commit `6f5b9f0`؛ در تلگرام واقعی دیده نشده (K-045) |
 | **لایهٔ Cloud / Always-On** | `DEPLOYED` (۲۰۲۶-۱۲-۰۶) | `cloud/` روی Cloudflare: `https://mpp-hybrid.alinaziri1381.workers.dev` (D1 `mpp-hybrid`، صف `mpp-jobs`/`mpp-jobs-dlq`، Cron `*/5`)؛ `cloud/test/worker.test.mjs` ۱۱ passed؛ وب‌هوک ۶ ربات ثبت و آپدیت واقعی دریافت شد |
 | **Heartbeat و Engine Supervisor** | `TESTED` (محلی) | `mpp/hybrid/engine.py`، `mpp/hybrid/service.py`، `tests/test_hybrid_engine.py` |
