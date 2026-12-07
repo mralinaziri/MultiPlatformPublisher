@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -39,6 +39,69 @@ def badge(text: str, kind: str = "muted") -> QLabel:
     label.setAlignment(Qt.AlignCenter)
     label.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
     return label
+
+
+class NavButton(QWidget):
+    """One sidebar entry: right-aligned label, trailing icon, bordered card.
+
+    A plain ``QPushButton`` puts its icon at the start of an RTL layout; the
+    reference desktop app keeps the glyph at the trailing edge, so the two
+    parts are laid out explicitly and the whole row stays clickable.
+    """
+
+    clicked = Signal()
+
+    def __init__(self, text: str, icon_name: str, height: int = 38,
+                 parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("NavButton")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(height)
+        self._icon_name = icon_name
+        self._active = False
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 0, 12, 0)
+        row.setSpacing(10)
+        self._label = QLabel(text)
+        self._label.setObjectName("NavLabel")
+        row.addWidget(self._label, 1)
+        self._glyph = QLabel()
+        self._glyph.setFixedSize(18, 18)
+        row.addWidget(self._glyph, 0, Qt.AlignVCenter)
+        self._paint_icon()
+
+    # ------------------------------------------------------------------ api
+    def text(self) -> str:
+        return self._label.text()
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt naming
+        self._label.setText(text)
+
+    def is_active(self) -> bool:
+        return self._active
+
+    def set_active(self, active: bool) -> None:
+        self._active = bool(active)
+        self.setProperty("active", "true" if self._active else "false")
+        self._paint_icon()
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+    def _paint_icon(self) -> None:
+        color = "#FFFFFF" if self._active else theme.SIDEBAR_TEXT
+        self._glyph.setPixmap(icons.pixmap(self._icon_name, color, 18))
+
+    # --------------------------------------------------------------- events
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            event.accept()
+            self.clicked.emit()
+            return
+        super().mousePressEvent(event)
+
 
 
 def label(text: str, object_name: str = "", *, wrap: bool = False) -> QLabel:
@@ -95,11 +158,12 @@ class StatCard(QFrame):
         root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(12)
 
+        # Solid colour tile with a white glyph, as in the reference dashboard.
         glyph = QLabel()
-        glyph.setPixmap(icons.pixmap(icon_name, color, 22))
+        glyph.setPixmap(icons.pixmap(icon_name, "#FFFFFF", 22))
         glyph.setFixedSize(44, 44)
         glyph.setAlignment(Qt.AlignCenter)
-        glyph.setStyleSheet(f"background: {color}1A; border-radius: 12px;")
+        glyph.setStyleSheet(f"background: {color}; border-radius: 11px;")
 
         column = QVBoxLayout()
         column.setSpacing(1)
@@ -231,7 +295,9 @@ class Bars(QWidget):
         peak = max(self._values)
         pen = QPen(QColor(self._color))
         pen.setCapStyle(Qt.RoundCap)
-        pen.setWidthF(max(6.0, width * 0.55))
+        # A handful of tall values used to draw metre-wide bars; a cap keeps
+        # the chart readable at any pane width.
+        pen.setWidthF(min(30.0, max(6.0, width * 0.55)))
         painter.setPen(pen)
         painter.setFont(self.font())
         for index, value in enumerate(self._values):

@@ -113,11 +113,14 @@ def test_run_all_bots_button_is_wired_to_the_console(app):
     assert body["result"]["running"] == 0
 
 
-def test_html_references_every_design_asset_and_has_responsive_dark_shell():
+def test_html_references_every_design_asset_and_has_responsive_light_shell():
+    # A stray escape in the old template lost a whole panel; these anchors keep
+    # the shell honest: every asset, both breakpoints and the light palette.
     for name in ASSET_NAMES:
         assert f"/assets/{name}.png" in HTML, name
     for rule in ("@media (max-width:820px)", "@media (max-width:1000px)",
-                 "--bg:#070e18", "statusBadge", "data-search"):
+                 "--bg:#F8FAFC", "--sidebar:#0F172A", "--accent:#2563EB",
+                 "statusBadge", "data-search", 'id="pageSub"'):
         assert rule in HTML, rule
 
 

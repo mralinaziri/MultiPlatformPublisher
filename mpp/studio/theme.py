@@ -31,17 +31,17 @@ FONT_DIR = _resource_dir() / "assets" / "fonts"
 # --------------------------------------------------------------------------- #
 # Palette
 # --------------------------------------------------------------------------- #
-BG = "#F5F7FB"
+BG = "#F1F5F9"
 SURFACE = "#FFFFFF"
-SURFACE_ALT = "#FAFBFD"
-BORDER = "#E6EAF2"
-BORDER_STRONG = "#D3DBE8"
+SURFACE_ALT = "#F8FAFC"
+BORDER = "#E4E9F2"
+BORDER_STRONG = "#CBD5E1"
 TEXT = "#0F172A"
 TEXT_SOFT = "#334155"
 MUTED = "#64748B"
-PRIMARY = "#4338CA"
-PRIMARY_LIGHT = "#EEF0FF"
-ACCENT = "#6366F1"
+PRIMARY = "#2563EB"
+PRIMARY_LIGHT = "#EFF4FF"
+ACCENT = "#3B82F6"
 SUCCESS = "#059669"
 SUCCESS_BG = "#D1FAE5"
 SUCCESS_TEXT = "#065F46"
@@ -51,11 +51,15 @@ WARNING_TEXT = "#92400E"
 DANGER = "#DC2626"
 DANGER_BG = "#FEE2E2"
 DANGER_TEXT = "#991B1B"
-SIDEBAR = "#0B1220"
-SIDEBAR_SOFT = "#141D2F"
-SIDEBAR_TEXT = "#93A1B8"
-SIDEBAR_ACTIVE = "#1C2740"
-SIDEBAR_ACCENT = "#818CF8"
+SIDEBAR = "#0F172A"
+SIDEBAR_SOFT = "#1E293B"
+SIDEBAR_BORDER = "#334155"
+SIDEBAR_TEXT = "#94A3B8"
+SIDEBAR_ACTIVE = "#2563EB"
+SIDEBAR_ACCENT = "#BFDBFE"
+# Native Windows caption bar painted in the same navy as the sidebar.
+CAPTION_COLOR = 0x2A170F  # COLORREF of #0F172A
+CAPTION_TEXT = 0xFFFFFF
 
 STYLESHEET = f"""
 * {{ font-family: 'Vazirmatn'; outline: none; }}
@@ -65,23 +69,27 @@ QLabel {{ background: transparent; }}
 
 /* ---------------- sidebar ---------------- */
 #Sidebar {{ background: {SIDEBAR}; border: none; }}
-#SidebarBrand {{ color: #FFFFFF; font-size: 19px; font-weight: 800; }}
+#SidebarBrand {{ color: #FFFFFF; font-size: 15px; font-weight: 800; }}
 #SidebarSub {{ color: {SIDEBAR_TEXT}; font-size: 11px; }}
+/* Each sidebar item is its own bordered card, like the reference desktop app. */
 #NavButton {{
     background: transparent;
-    color: {SIDEBAR_TEXT};
-    text-align: right;
-    padding: 11px 14px;
-    border-radius: 10px;
-    font-size: 13.5px;
-    font-weight: 600;
+    border: 1px solid {SIDEBAR_BORDER};
+    border-radius: 9px;
 }}
-#NavButton:hover {{ background: {SIDEBAR_SOFT}; color: #E2E8F0; }}
+#NavButton:hover {{ background: {SIDEBAR_SOFT}; border-color: #475569; }}
 #NavButton[active="true"] {{
     background: {SIDEBAR_ACTIVE};
-    color: #FFFFFF;
-    border-right: 3px solid {SIDEBAR_ACCENT};
+    border-color: {SIDEBAR_ACTIVE};
 }}
+#NavLabel {{
+    background: transparent;
+    color: {SIDEBAR_TEXT};
+    font-size: 13px;
+    font-weight: 600;
+}}
+#NavButton:hover #NavLabel {{ color: #E2E8F0; }}
+#NavButton[active="true"] #NavLabel {{ color: #FFFFFF; font-weight: 700; }}
 #SidebarFooter {{
     background: {SIDEBAR_SOFT};
     border-radius: 12px;

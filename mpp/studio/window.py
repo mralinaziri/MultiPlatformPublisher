@@ -8,9 +8,10 @@ number and action here comes from MPP's own services. Business logic stays in
 from __future__ import annotations
 
 import logging
+import sys
 from typing import Any
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
@@ -18,7 +19,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMenu,
-    QPushButton,
     QScrollArea,
     QStackedWidget,
     QSystemTrayIcon,
@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 
 from . import icons, theme
 from .context import StudioContext
+from .widgets import NavButton
 from .pages import (
     AiPage,
     CustomersPage,
@@ -77,12 +78,13 @@ class MainWindow(QMainWindow):
     def __init__(self, ctx: StudioContext) -> None:
         super().__init__()
         self.ctx = ctx
-        self._buttons: dict[str, QPushButton] = {}
+        self._buttons: dict[str, NavButton] = {}
         self._pages: dict[str, QWidget] = {}
         self._containers: dict[str, QWidget] = {}
         self._tray: QSystemTrayIcon | None = None
         self._quitting = False
         self._shutdown_done = False
+        self._caption_done = False
 
         self.setWindowTitle("MPP Studio — مرکز فرمان فوروارد هوشمند")
         self.setWindowIcon(icons.app_icon(64))
@@ -146,8 +148,8 @@ class MainWindow(QMainWindow):
         sidebar.setObjectName("Sidebar")
         sidebar.setFixedWidth(242)
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(12, 22, 12, 16)
-        layout.setSpacing(4)
+        layout.setContentsMargins(12, 20, 12, 16)
+        layout.setSpacing(7)
 
         brand_row = QHBoxLayout()
         brand_row.setSpacing(10)
@@ -158,22 +160,19 @@ class MainWindow(QMainWindow):
         brand_text.setSpacing(0)
         self._brand = QLabel(theme.APP_TITLE)
         self._brand.setObjectName("SidebarBrand")
+        # A long owner brand wraps instead of clipping the sidebar edge.
+        self._brand.setWordWrap(True)
         brand_text.addWidget(self._brand)
         self._brand_sub = QLabel(theme.APP_SUBTITLE)
         self._brand_sub.setObjectName("SidebarSub")
         brand_text.addWidget(self._brand_sub)
         brand_row.addLayout(brand_text, 1)
         layout.addLayout(brand_row)
-        layout.addSpacing(18)
+        layout.addSpacing(14)
 
         for key, title, icon_name in NAV_ITEMS:
-            button = QPushButton(title)
-            button.setObjectName("NavButton")
-            button.setCheckable(True)
-            button.setCursor(Qt.PointingHandCursor)
-            button.setIcon(icons.icon(icon_name, theme.SIDEBAR_TEXT, 18))
-            button.setIconSize(QSize(18, 18))
-            button.clicked.connect(lambda _=False, name=key: self.navigate(name))
+            button = NavButton(title, icon_name)
+            button.clicked.connect(lambda name=key: self.navigate(name))
             layout.addWidget(button)
             self._buttons[key] = button
 
@@ -224,11 +223,7 @@ class MainWindow(QMainWindow):
             return
         self.stack.setCurrentWidget(container)
         for name, button in self._buttons.items():
-            active = name == key
-            button.setChecked(active)
-            button.setProperty("active", "true" if active else "false")
-            button.style().unpolish(button)
-            button.style().polish(button)
+            button.set_active(name == key)
 
     def _apply_branding(self, snapshot: dict[str, Any]) -> None:
         """Every title and label comes from the owner's preferences."""
@@ -283,6 +278,41 @@ class MainWindow(QMainWindow):
         self._toast_timer.start(4200 if kind != "bad" else 7000)
 
     # ----------------------------------------------------------------- window
+    def _apply_dark_caption(self) -> None:
+        """Paint the native Windows title bar in the app's navy.
+
+        Asking DWM keeps every native behaviour (drag, snap, maximise, resize)
+        while matching the reference desktop look. On Windows 10 builds without
+        the colour attributes this is a no-op, never an error.
+        """
+        if not sys.platform.startswith("win"):
+            return
+        try:
+            import ctypes
+
+            handle = int(self.winId())
+            if not handle:
+                return
+            dwm = ctypes.windll.dwmapi
+
+            def put(attribute: int, value: int) -> None:
+                data = ctypes.c_int(value)
+                dwm.DwmSetWindowAttribute(
+                    handle, attribute, ctypes.byref(data), ctypes.sizeof(data)
+                )
+
+            put(20, 1)  # DWMWA_USE_IMMERSIVE_DARK_MODE
+            put(35, theme.CAPTION_COLOR)  # DWMWA_CAPTION_COLOR
+            put(36, theme.CAPTION_TEXT)  # DWMWA_TEXT_COLOR
+        except Exception:  # noqa: BLE001 - cosmetic only, never fatal
+            log.debug("dark caption bar unavailable", exc_info=True)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self._caption_done:
+            self._caption_done = True
+            self._apply_dark_caption()
+
     def _show_from_tray(self) -> None:
         self.showNormal()
         self.raise_()
