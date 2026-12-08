@@ -5,6 +5,71 @@
 
 ---
 
+## [Unreleased] — ۲۰۲۶-۱۲-۰۸
+
+### Fixed — پایداری همیشگی: چرا «هر سری خاموش» بود
+
+- **چرا:** مالک می‌گوید سرویس هر بار باید دستی روشن شود. لاگ و شواهد واقعی سه علت دادند:
+  ۱) `urllib` پروکسی سیستم ویندوز را می‌گرفت؛ با خاموش‌بودن تونل، هر تماس ابری
+  `WinError 10061` می‌داد (۷۹۷ بار در `mpp.log`)، پس ابر موتور را آفلاین می‌دید؛
+  ۲) heartbeat در همان thread پردازش جاب بود؛ یک جاب ادمین/شبکه‌ای بلاک‌شده ضربان را
+  قطع می‌کرد و پروسهٔ زنده «آفلاین» نشان داده می‌شد؛
+  ۳) وقتی تونل در حین `sync` قطع بود، وب‌هوک ست نمی‌شد و ربات روی polling محلی می‌ماند،
+  یعنی با خاموشی ویندوز خاموش می‌شد.
+- **کد:** `CloudClient` با `direct_opener()`؛ thread مستقل heartbeat + `_watchdog` +
+  `data/engine-alive.json`؛ `run_coroutine_threadsafe` با timeout برای update مدیر؛
+  cron ابری `ensureWebhooks` + `PUBLIC_ORIGIN` که وب‌هوک ربات‌ها را خودش ترمیم می‌کند.
+- **ویندوز:** `scripts/windows/mpp-watchdog.ps1` و `install-watchdog.ps1`؛ تسک
+  `MPP-Watchdog` هر ۵ دقیقه اجرا می‌شود و موتور مرده/قفل‌شده را ری‌استارت می‌کند.
+- **تست:** `pytest tests/test_hybrid_engine.py tests/test_hybrid.py -q` → **18 passed**؛
+  `ruff check mpp tests` → `All checks passed`؛ `node --test` در `cloud/` → **17 passed**.
+- **بکاپ:** `data/backups/mpp-20261208-175829-before-alwayson.db`، `integrity_check=ok`.
+- **تأییدنشده:** deploy ابری و تست «موتور خاموش + پاسخ ربات» (T-074، T-078).
+
+### Added — دانلودر لینک در ربات مدیر (`/dl`، `/mp3`، هر لینک)
+
+- **چرا:** مالک می‌خواهد همان رباتی که مدیر با آن کار می‌کند، لینک بگیرد و فایل تحویل بدهد
+  (اینستاگرام، یوتیوب، تیک‌تاک، فایل مستقیم) و برای آهنگ فقط صدا بگیرد.
+- **فقط افزودنی:** ماژول تازهٔ `mpp/downloader.py`، دو دستور تازه `/dl` و `/mp3`، و پاسخ خودکار
+  به هر لینکی که مدیر به ربات می‌فرستد. هیچ دستور، منو، دکمه یا مسیر قبلی حذف یا تغییر نکرد؛
+  متن بدون لینک همان مسیر قبلی `control_panel.admin_home` را می‌رود.
+- **پیکربندی تازه:** بخش `[downloader]` (`enabled`, `max_mb` ≤ ۵۰, `directory`,
+  `timeout_seconds`, `audio_format`, `keep_hours`) با پیش‌فرض فعال؛ سقف `max_mb` همان سقف
+  آپلود Bot API است و فایل بزرگ‌تر پیش از دانلود رد می‌شود.
+- **وابستگی اختیاری:** `yt-dlp` در extras با نام `downloader` ثبت شد (`pip install "mpp[downloader]"`).
+  فایل مستقیم بدون آن هم کار می‌کند. روی این ماشین نصب شد: `yt-dlp 2026.12.06`.
+- **تست واقعی ۱ (فایل مستقیم، شبکه):**
+  `MediaDownloader(cfg.root, cfg.downloader).fetch("https://www.w3.org/Icons/w3c_home.png")` →
+  `REAL_DOWNLOAD_OK photo image/png 1848`.
+- **تست واقعی ۲ (سایت، از تونل مالک):** دانلود آهنگ یوتیوب با پروکسی
+  `socks5h://127.0.0.1:10808` → `REAL_SITE_DOWNLOAD_OK audio 3449447 … .m4a`.
+- **تست واحد بدون شبکه:** `.venv/Scripts/python.exe -m pytest tests/test_downloader.py -q` →
+  **14 passed**؛ `.venv/Scripts/python.exe -m ruff check mpp/ tests/test_downloader.py` →
+  `All checks passed`؛ `pytest tests/test_admin_bot.py -q` → **19 passed** (هیچ مسیر قبلی نشکست).
+- **تأیید نشده:** آپلود واقعی فایل داخل چت تلگرام با چشم دیده نشده (نیازمند اجرای ربات و
+  ارسال دستی لینک)؛ `ffmpeg` روی این ماشین نیست، پس `/mp3` فعلاً m4a می‌دهد نه mp3.
+
+### Fixed — ریشهٔ واقعی «PERMISSION_DENIED»: پروکسی خراب بود، نه مجوز مقصد
+
+- **مشکل:** `[telegram] proxy_url` خالی بود و `[proxy]` آن را به
+  `socks5h://127.0.0.1:11000` (هستهٔ xray خود اپ) نگاشت می‌کرد؛ آن مسیر به
+  `api.telegram.org` نمی‌رسد (`SSL: UNEXPECTED_EOF_WHILE_READING`، K‑058). نتیجه:
+  هیچ تماس Bot API برقرار نمی‌شد، بررسی مجوز `denied/unknown` برمی‌گرداند و صف با
+  `PERMISSION_DENIED` در `needs_manager_review` تخلیه می‌شد.
+- **راه‌حل (پیکربندی محلی، خارج از مخزن):** `[telegram] proxy_url` روی کلاینت سالم مالک
+  (`socks5h://127.0.0.1:10808`) pin شد. `config/settings.toml` در `.gitignore` است؛ هیچ
+  فایل tracked تغییر نکرد.
+- **شاهد زنده:** `getMe` هر دو ربات موفق شد. اسکن ۱۵۵ مقصد فعال با هر دو ربات: **۲۷۹**
+  پاسخ `Bad Request: chat not found` و فقط **۱** مقصد که ربات در آن عضو است — یعنی
+  مانع باقی‌مانده «عضویت ربات در گروه» است، نه کد. یک ارسال واقعی از موتور: تحویل
+  `#144` → `published` با `remote_id=7721`.
+- **محدودیت تازه:** پیام‌های ذخیره‌شدهٔ منبع (۹۱۹–۹۲۱) دیگر در کانال نیستند؛ فوروارد
+  واقعی با `FORWARD_SOURCE_DELETED` برمی‌گردد (تحویل‌های `#140`/`#142`). برای اثبات
+  انتشار، مسیر کپی با override موقت `forward_mode="copy"` در همان تست اجرا شد؛
+  پیکربندی پروژه همچنان `forward` است.
+- **فرمان تست:** `.venv/Scripts/python.exe /tmp/mpp_e2e_round2.py` → `job=9`، تحویل
+  `#144` `published` (`remote_id=7721`)، تحویل `#145` `needs_manager_review (PERMISSION_DENIED)`.
+
 ## [Unreleased] — ۲۰۲۶-۱۲-۰۷
 
 ### Fixed — عکس پروفایل ربات‌ها و دکمه‌های بی‌صدای لبه

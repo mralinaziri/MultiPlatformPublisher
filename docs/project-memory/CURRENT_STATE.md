@@ -148,6 +148,17 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 | وضعیت پروفایل‌ها | هر سه VLESS: تونل از 11000 برقرار می‌شود ولی به Telegram نمی‌رسد (`000`) → K-058 |
 | وب‌هوک | هر ۶ ربات «answers through the cloud webhook» |
 
+## ۸٫۲. اثبات ارسال واقعی (۲۰۲۶-۱۲-۰۸)
+
+| سنجه | نتیجه (شاهد واقعی) |
+|---|---|
+| مسیر Bot API | `[telegram] proxy_url = socks5h://127.0.0.1:10808` در `config/settings.toml` (gitignored، خارج از مخزن) |
+| اتصال | `getMe` هر دو ربات موفق (`@alinaziribot`، `@Aria_AutogaleryBot`) |
+| دسترسی مقصدها | ۱۵۵ مقصد فعال × ۲ ربات → **۲۷۹** پاسخ `chat not found`؛ تنها **۱** مقصد ربات را عضو دارد |
+| ارسال واقعی | تحویل `#144` → **`published`** با `remote_id` ثبت‌شده (مسیر کپی با override تستی `forward_mode="copy"`) |
+| فوروارد واقعی | تحویل `#140`/`#142` → `failed (FORWARD_SOURCE_DELETED)`؛ پیام منبع حذف شده (K‑067) |
+| مقصد دوم | تحویل `#145` → `needs_manager_review (PERMISSION_DENIED)`؛ ربات عضو گروه نیست |
+
 ## ۹. صف محلی و توقف موقت (۲۰۲۶-۱۲-۰۷)
 
 | سنجه | مقدار واقعی |
@@ -179,3 +190,40 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 (T-070). هیچ‌کدام از دکمه‌های کنسول وب در مرورگر واقعی تست نشده‌اند (T-071).
 
 **تأیید نشده:** پنجرهٔ گرافیکی Studio با چشم دیده نشده (فقط پروسه، لاگ و heartbeat)؛ هیچ Job سنگینی با کامپیوتر **خاموش** اجرا نشده؛ تست خرید واقعی (T-050) و T-017 همچنان باز است.
+
+## ۱۱. دانلودر لینک در ربات مدیر (۲۰۲۶-۱۲-۰۸)
+
+قابلیت تازه و **فقط افزودنی**: مدیر یک لینک به ربات می‌فرستد و فایل را پس می‌گیرد.
+
+| مورد | واقعیت |
+|---|---|
+| کد | `mpp/downloader.py` (ماژول مستقل، بدون جدول و بدون تماس با صف) |
+| مسیرها | `/dl <url>`، `/mp3 <url>`، و هر لینکی که بدون دستور فرستاده شود |
+| تنظیمات | `[downloader]` در `config/settings.toml`؛ پیش‌فرض `enabled=true`، `max_mb=50`، `keep_hours=12` |
+| دانلود مستقیم | فایل `.jpg/.mp4/.mp3/.pdf/...` با یک GET جریانی و سقف حجم |
+| دانلود از سایت | با `yt-dlp` (نصب‌شده: `2026.12.06`) و از همان تونل Bot API (`socks5h://127.0.0.1:10808`) |
+| صدا | `/mp3` یا متن دارای «آهنگ/mp3» → `bestaudio`؛ با `ffmpeg` تبدیل mp3، بدون آن m4a |
+| ارسال | `AdminBot.send_media` با multipart و روش درست (`sendVideo`/`sendAudio`/`sendPhoto`/`sendDocument`) |
+| تست واحد | `pytest tests/test_downloader.py -q` → **14 passed** (بدون شبکه) |
+| تست شبکه‌ای | PNG مستقیم ۱۸۴۸ بایت: `REAL_DOWNLOAD_OK`؛ آهنگ یوتیوب ۳٬۴۴۹٬۴۴۷ بایت: `REAL_SITE_DOWNLOAD_OK` |
+| رگرسیون | `pytest tests/test_admin_bot.py -q` → **19 passed**؛ `ruff check mpp/` سبز |
+
+**تأیید نشده:** آپلود واقعی فایل در چت تلگرام با چشم دیده نشده (T-072)؛ `ffmpeg` نصب نیست (K-068).
+## ۱۲. پایداری همیشگی و ریشه‌یابی خاموشی (۲۰۲۶-۱۲-۰۸)
+
+| مقصر | شاهد واقعی | وضعیت پس از اصلاح |
+|---|---|---|
+| پروکسی سیستم ویندوز در `urllib` | `urllib.request.getproxies()` روی این ماشین `127.0.0.1:8080` برمی‌گرداند؛ لاگ: ۷۹۷ بار `CloudClientError: /engine/sync unreachable: WinError 10061` و `hybrid engine cycle failed` | `CloudClient` با `direct_opener()` همیشه مستقیم به `workers.dev` می‌رود |
+| heartbeat و claim در یک thread | ابر در ۱۷:۲۲ می‌گفت `engine_state=offline` و `engine_age_seconds=1367`، در حالی که `mpp.exe` (PID 17024) زنده بود و لاگ تا همان لحظه می‌نوشت | thread مستقل `hybrid-heartbeat`؛ `_watchdog` با وضعیت `stalled`؛ فایل `data/engine-alive.json` |
+| جاب ادمین با `asyncio.run` | `mpp/hybrid/jobs.py` قبلاً برای هر update مدیر یک حلقهٔ asyncio تازه می‌ساخت و می‌توانست برای همیشه بلاک شود | `run_coroutine_threadsafe` روی حلقهٔ پولر با timeout ۱۲۰ ثانیه |
+| ربات روی polling محلی | لاگ ۱۶:۳۱: `could not set the webhook for bot #2 (the required local tunnel listener is not reachable); local polling keeps running` | cron ابری `ensureWebhooks` (کد آماده، deploy نشده) |
+| خاموشی/ری‌استارت ویندوز | Event Log: `1074` در ۱۶:۲۲ و `6008`/`41` در ۱۲:۱۰ و ۶:۴۷ (shutdown غیرمنتظره) | watchdog هر ۵ دقیقه + Startup VBS موجود |
+
+| مورد | واقعیت |
+|---|---|
+| watchdog | `scripts/windows/mpp-watchdog.ps1` (کپی در پوشهٔ نصب) + تسک `MPP-Watchdog` هر ۵ دقیقه |
+| تست watchdog | اجرای دستی، PID قدیمی را به‌خاطر نداشتن breadcrumb ری‌استارت کرد (`logs/watchdog.log`) |
+| تست واحد | `pytest tests/test_hybrid_engine.py tests/test_hybrid.py -q` → **18 passed**؛ `ruff check mpp tests` سبز |
+| تست ابر | `node --test` در `cloud/` → **17 passed** (شامل دو تست تازهٔ cron/وب‌هوک) |
+| بکاپ | `data/backups/mpp-20261208-175829-before-alwayson.db` (۵٬۸۰۴٬۰۳۲ بایت، `integrity_check=ok`) |
+| تأییدنشده | deploy ابری و تست «موتور خاموش + پاسخ ربات» تا پایان این جلسه انجام نشد/دیده نشد |
