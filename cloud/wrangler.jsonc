@@ -11,7 +11,10 @@
   "observability": { "enabled": true },
   "vars": {
     "ENGINE_STALE_SECONDS": "300",
-    "JOB_LEASE_SECONDS": "120"
+    "JOB_LEASE_SECONDS": "120",
+    // Public origin used by the cron webhook self-heal (no request to copy it
+    // from). Points at the deployment's own workers.dev address.
+    "PUBLIC_ORIGIN": "https://mpp-hybrid.alinaziri1381.workers.dev"
   },
   "d1_databases": [
     {

@@ -2,7 +2,7 @@ import { all, json, nowSeconds, row, run, unauthorized } from "./db.js";
 import { timingEqual, verifyAdminRequest } from "./crypto.js";
 import * as engineApi from "./engine.js";
 import { handleTelegramUpdate } from "./light.js";
-import { applyWebhooks } from "./webhooks.js";
+import { applyWebhooks, ensureWebhooks } from "./webhooks.js";
 
 const WEBHOOK_PATH = /^\/tg\/([a-f0-9]{8,64})\/webhook$/;
 
@@ -79,6 +79,21 @@ export default {
 
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(maintenance(env));
+    // Self-healing webhooks: the bots keep answering from the edge even when
+    // the Windows engine died before it could register them.
+    ctx.waitUntil(
+      ensureWebhooks(env).catch(async (error) => {
+        try {
+          await run(
+            env,
+            "INSERT INTO incidents (at, kind, detail) VALUES (?, 'webhook_check_error', ?)",
+            [nowSeconds(), String(error).slice(0, 300)],
+          );
+        } catch {
+          // A failing webhook check must never fail the whole cron.
+        }
+      }),
+    );
   },
 };
 
@@ -201,6 +216,12 @@ async function infra(env) {
     "SELECT job_id, kind, updated_at FROM jobs WHERE state='done' ORDER BY updated_at DESC LIMIT 1",
   );
   const lastHeartbeat = engine.engine ? Number(engine.engine.last_seen || 0) : 0;
+  const webhookOrigin = String(env.PUBLIC_ORIGIN || "").replace(/\/$/, "");
+  for (const bot of bots) {
+    bot.webhook_expected = webhookOrigin
+      ? `${webhookOrigin}/tg/${bot.bot_key}/webhook`
+      : "";
+  }
   return json({
     ok: true,
     server_time: now,

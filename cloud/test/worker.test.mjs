@@ -504,3 +504,62 @@ test("a button with no edge answer is queued and never answered with silence", a
     telegram.restore();
   }
 });
+
+test("cron puts a bot that lost its webhook back on the edge", async () => {
+  // A bot whose webhook never got registered falls back to local long polling
+  // and goes silent with the PC; the cron has to repair it on its own.
+  const env = makeEnv();
+  env.PUBLIC_ORIGIN = "https://hybrid.test";
+  const synced = await syncEngine(env);
+  const bot = synced.bots[0];
+  const telegram = fakeTelegram();
+  try {
+    const ctx = makeCtx();
+    await worker.scheduled({}, env, ctx);
+    await Promise.all(ctx.waits);
+    const setCalls = telegram.calls.filter((item) => item.url.includes("/setWebhook"));
+    assert.equal(setCalls.length, 1);
+    assert.equal(setCalls[0].body.url, `https://hybrid.test/tg/${bot.bot_key}/webhook`);
+    assert.equal(setCalls[0].body.secret_token, bot.secret_token);
+    const incident = await env.MPP_DB.prepare(
+      "SELECT kind FROM incidents WHERE kind='webhook_repaired' LIMIT 1",
+    ).first();
+    assert.ok(incident);
+  } finally {
+    telegram.restore();
+  }
+});
+
+test("cron leaves an already-correct webhook alone", async () => {
+  const env = makeEnv();
+  env.PUBLIC_ORIGIN = "https://hybrid.test";
+  const synced = await syncEngine(env);
+  const bot = synced.bots[0];
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push(String(url));
+    const body = JSON.parse((init && init.body) || "{}");
+    void body;
+    if (String(url).includes("/getWebhookInfo")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          result: { url: `https://hybrid.test/tg/${bot.bot_key}/webhook` },
+        }),
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({ ok: true, result: {} }) };
+  };
+  try {
+    const ctx = makeCtx();
+    await worker.scheduled({}, env, ctx);
+    await Promise.all(ctx.waits);
+    assert.ok(calls.some((item) => item.includes("/getWebhookInfo")));
+    assert.ok(!calls.some((item) => item.includes("/setWebhook")));
+  } finally {
+    globalThis.fetch = original;
+  }
+});
