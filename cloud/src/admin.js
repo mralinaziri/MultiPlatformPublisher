@@ -10,6 +10,16 @@
 import { all, nowSeconds, row, run } from "./db.js";
 import { enqueueJob, engineState } from "./engine.js";
 import { sendText } from "./telegram.js";
+import {
+  addCoopLink,
+  coopHomeView,
+  coopLinkView,
+  coopStats,
+  deleteCoopLink,
+  editCoopLink,
+  moveCoopLink,
+  toggleCoopLink,
+} from "./coop.js";
 
 const PAGE = 8;
 const MAX_TEXT = 3500;
@@ -101,9 +111,10 @@ function homeRows() {
       { text: "🧾 تأییدها", callback_data: "adm:rv" },
     ],
     [
-      { text: "🔗 لینک‌ها", callback_data: "adm:lk" },
+      { text: "🔗 لینک ربات‌ها", callback_data: "adm:lk" },
       { text: "🎯 مقاصد", callback_data: "adm:ds" },
     ],
+    [{ text: "🤝 لینک‌های همکاری", callback_data: "adm:cl" }],
     [{ text: "✖️ بستن", callback_data: "adm:close" }],
   ];
 }
@@ -111,12 +122,14 @@ function homeRows() {
 export async function homeView(env) {
   const engine = await engineState(env);
   const stat = await counts(env);
+  const coop = await coopStats(env);
   const lines = [
     SECTIONS.home,
     "",
     `وضعیت سیستم پردازش: ${engineLine(engine)}`,
     `صف ابر: ${stat.queued} در انتظار | ${stat.failed} ناموفق`,
     `مشتری‌ها: ${stat.customers} | ربات‌های فعال: ${stat.bots}`,
+    `لینک همکاری آزاد: ${coop.free} از ${coop.total}`,
     "",
     "همهٔ این بخش‌ها از ابر پاسخ می‌گیرند؛ کامپیوتر لازم نیست.",
   ];
@@ -542,6 +555,50 @@ export async function handleAdminCallback(env, bot, callback) {
   if (head === "home") return show(await homeView(env));
   if (head === "st") return show(await statusView(env));
   if (head === "lk") return show(await linksView(env));
+  if (head === "cl") return show(await coopHomeView(env));
+  if (head === "cl1") return show(await coopLinkView(env, parts[1]));
+  if (head === "cla") {
+    await setState(env, userId, bot.bot_key, "coop_add", {});
+    await sendText(
+      env,
+      bot,
+      chatId,
+      "🔗 لینک را بفرست — لینک دعوت گروه یا لینک افزودن ربات هر دو قبول است.\n" +
+        "نمونه: https://t.me/+AbCdEf یا t.me/mybot?startgroup=1",
+      { inline_keyboard: [[{ text: "🔙 انصراف", callback_data: "adm:cl" }]] },
+    );
+    return true;
+  }
+  if (head === "clt") {
+    await toggleCoopLink(env, parts[1]);
+    return show(await coopLinkView(env, parts[1]));
+  }
+  if (head === "cle") {
+    await setState(env, userId, bot.bot_key, "coop_edit", { id: Number(parts[1]) || 0 });
+    await sendText(env, bot, chatId, "✏️ لینک تازهٔ همین مورد را بفرست.", {
+      inline_keyboard: [[{ text: "🔙 انصراف", callback_data: `adm:cl1:${parts[1]}` }]],
+    });
+    return true;
+  }
+  if (head === "cld") {
+    return show({
+      text: `🗑 لینک #${parts[1]} حذف شود؟ اگر به کسی تحویل شده باشد، کاربر همان لینک را در چت خود دارد.`,
+      markup: {
+        inline_keyboard: [
+          [{ text: "🗑 بله، حذف کن", callback_data: `adm:clD:${parts[1]}` }],
+          [{ text: "❌ انصراف", callback_data: `adm:cl1:${parts[1]}` }],
+        ],
+      },
+    });
+  }
+  if (head === "clD") {
+    await deleteCoopLink(env, parts[1]);
+    return show(await coopHomeView(env));
+  }
+  if (head === "clm") {
+    await moveCoopLink(env, parts[1], parts[2]);
+    return show(await coopLinkView(env, parts[1]));
+  }
   if (head === "ds") return show(await destinationsView(env));
   if (head === "rv") return show(await approvalsView(env));
   if (head === "pay") {
@@ -733,6 +790,30 @@ export async function handleAdminText(env, bot, message) {
   const state = await getState(env, userId);
   if (!state || !state.step) return false;
   const engine = await engineState(env);
+
+  if (state.step === "coop_add" || state.step === "coop_edit") {
+    const editing = state.step === "coop_edit";
+    const result = editing
+      ? await editCoopLink(env, state.payload && state.payload.id, text)
+      : await addCoopLink(env, text);
+    if (!result.ok) {
+      await sendText(env, bot, chatId, `⛔️ ${result.reason}`, {
+        inline_keyboard: [[{ text: "🔙 لینک‌ها", callback_data: "adm:cl" }]],
+      });
+      return true;
+    }
+    await clearState(env, userId);
+    await sendText(
+      env,
+      bot,
+      chatId,
+      editing
+        ? `✅ لینک ویرایش شد:\n${result.url}`
+        : `✅ لینک اضافه شد:\n${result.url}`,
+      { inline_keyboard: [[{ text: "🔗 لینک‌های همکاری", callback_data: "adm:cl" }]] },
+    );
+    return true;
+  }
 
   if (state.step === "payments") {
     const fields = text.split("|").map((part) => part.trim());

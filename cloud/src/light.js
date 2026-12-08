@@ -6,6 +6,7 @@ import { all, first, nowSeconds, row, run } from "./db.js";
 import { sendText } from "./telegram.js";
 import { enqueueJob } from "./engine.js";
 import { handleAdminCallback, handleAdminStart, handleAdminText } from "./admin.js";
+import { COOP_CALLBACKS, COOP_TEXTS, deliverCoopLink } from "./coop.js";
 
 const SUPPORT_FALLBACK = "https://t.me/alinaziribot";
 const PAY_TTL_SECONDS = 900;
@@ -254,6 +255,12 @@ export async function handleTelegramUpdate(env, bot, update, engineOnline) {
     if (data.startsWith("adm:")) {
       if (await handleAdminCallback(env, bot, callback)) return { handled: true };
     }
+    // «همکاری با ما» hands out one cooperation link, straight from D1: the
+    // owner is asleep and this must never wait in the engine queue.
+    if (COOP_CALLBACKS.has(data)) {
+      await deliverCoopLink(env, bot, chatId, callback.from || {});
+      return { handled: true };
+    }
     if (data === "sb:plans") {
       const view = await plansView(env);
       await sendText(env, bot, chatId, view.text, view.markup);
@@ -374,6 +381,11 @@ export async function handleTelegramUpdate(env, bot, update, engineOnline) {
   // An owner answering a panel prompt (card number, plan price) must not fall
   // through to the engine queue: the prompt belongs to the cloud panel.
   if (!command && (await handleAdminText(env, bot, message))) {
+    return { handled: true };
+  }
+
+  if (COOP_TEXTS.has(text) || command === "/help_us" || command === "/gift") {
+    await deliverCoopLink(env, bot, chatId, message.from || {});
     return { handled: true };
   }
 
