@@ -282,3 +282,28 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 | تست خودکار | `node --test` → ۳۲ passed؛ `pytest` (۳ فایل) → ۳۷ passed؛ `ruff` سبز |
 | بکاپ | `data/backups/mpp-20261208-200521-before-coop-links.db` (۵٬۸۴۰٬۸۹۶ بایت، `integrity_check=ok`) |
 | تست نشده | تحویل واقعی به یک کاربر واقعی (شناسه‌های تستی تلگرام آن‌ها را رد می‌کند) و پذیرش `copy_text` توسط کلاینت واقعی |
+
+---
+
+## ۱۵. استارت خودکار ویندوز (۲۰۲۶-۱۲-۰۸)
+
+| پرسش | پاسخ واقعی امروز |
+|---|---|
+| چه چیزی با بوت اجرا می‌شود؟ | تسک `MPP-Autostart` (AtLogOn، تأخیر ۷۵ ثانیه، InteractiveToken، Limited، `IgnoreNew`) → `mpp-autostart.ps1` |
+| تونل؟ | اگر `127.0.0.1:10808` گوش ندهد، v2rayN را باز می‌کند و تا ۹۰ ثانیه منتظر می‌ماند؛ بعد موتور را بالا می‌آورد |
+| موتور دوم؟ | هرگز: پروسهٔ زنده + breadcrumb تازه (`<120s`) → «nothing to do» |
+| VBS استارتاپ | به همان اسکریپت وصل شد با تأخیر ۹۰ ثانیه (تور اطمینان، نه مسیر موازی) |
+| watchdog | تسک پنج‌دقیقه‌ای با `Next Run Time` واقعی؛ موتور مرده را برمی‌گرداند |
+| لاگ‌ها | `%LOCALAPPDATA%\MultiPlatformPublisher\logs\autostart.log` و `watchdog.log` |
+
+شاهدهای اجرا:
+
+| مورد | شاهد |
+|---|---|
+| رجیستری تسک | XML: `<Delay>PT1M15S</Delay>`، `MultipleInstancesPolicy IgnoreNew`، `StartWhenAvailable true`، `LogonType InteractiveToken` |
+| اجرای واقعی | `schtasks /run /tn MPP-Autostart` با موتور خاموش → `autostart.log`: «started the engine (logon autostart)»، PID 8808، `engine_state=online` |
+| بدون تکرار | اجرای دوم → «engine already running (pid 8808, heartbeat 7s) - nothing to do» و تعداد پروسه ۱ |
+| تونل بسته | با پورت ساختگی: «tunnel port 10899 is closed and … was not found» → «still closed after 6s» → موتور بالا آمد |
+| watchdog | کشتن موتور + `schtasks /run /tn MPP-Watchdog` → «started the engine (process was not running)»، `/health` online |
+| تست tsp | `node --test` → ۳۴ passed؛ `pytest` (۳ فایل) → ۳۷ passed؛ `ruff` سبز |
+| محدودیت | تسک برای کاربر `ali` است و فقط بعد از ورود به ویندوز اجرا می‌شود (DPAPI) |
