@@ -307,3 +307,18 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 | watchdog | کشتن موتور + `schtasks /run /tn MPP-Watchdog` → «started the engine (process was not running)»، `/health` online |
 | تست tsp | `node --test` → ۳۴ passed؛ `pytest` (۳ فایل) → ۳۷ passed؛ `ruff` سبز |
 | محدودیت | تسک برای کاربر `ali` است و فقط بعد از ورود به ویندوز اجرا می‌شود (DPAPI) |
+
+---
+
+## ۱۶. دور امنیتی (۲۰۲۶-۱۲-۰۸، شب)
+
+| مورد | وضعیت | شاهد |
+|---|---|---|
+| escape پیام‌های HTML | از قبل درست بود؛ حالا قفل شده | `tests/test_html_escaping.py` (۳ تست) |
+| خطاهای بی‌صدا | ۵۵ بلوک حالا `log.debug(exc_info=True)` دارند | `scripts/dev/annotate_silent_excepts.py` + diff |
+| تسک‌های بی‌ارجاع | `_tunnel_task` تسک را نگه می‌دارد و خطا را warning می‌کند | `mpp/admin/control_panel.py` |
+| جاب‌های `done` | cron حذف بعد از ۷ روز | تست prune در `cloud/test/worker.test.mjs` |
+| اعلان «لینک آزاد نیست» | حداکثر ۱ در ساعت با نشانهٔ `bot_events.kind='coop_empty'` | تست throttle در `cloud/test/coop.test.mjs` |
+| عدد تست | pytest **958** / node **36** / ruff سبز | اجرای همین دور |
+
+ورژن ابری این دور: `45fdaadf-c1d7-4229-9a2c-1accdf94e8bc`.

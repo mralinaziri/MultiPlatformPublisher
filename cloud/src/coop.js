@@ -74,6 +74,34 @@ async function notifyAdmins(env, bot, text) {
   }
 }
 
+const EMPTY_NOTICE_KIND = "coop_empty";
+const EMPTY_NOTICE_SECONDS = 3600;
+
+/**
+ * «لینک آزاد نیست» at most once an hour per bot.
+ *
+ * Every volunteer who taps while the pool is empty used to send the owner
+ * another identical warning; the marker lives in bot_events so it survives a
+ * new isolate, and a second warning inside the hour is dropped.
+ */
+async function notifyAdminsOnce(env, bot, text) {
+  const now = nowSeconds();
+  const key = String((bot && bot.bot_key) || "");
+  const seen = await row(
+    env,
+    "SELECT id FROM bot_events WHERE bot_key=? AND kind=? AND at>=? LIMIT 1",
+    [key, EMPTY_NOTICE_KIND, now - EMPTY_NOTICE_SECONDS],
+  );
+  if (seen) return false;
+  await run(
+    env,
+    "INSERT INTO bot_events (bot_key, at, kind, detail) VALUES (?, ?, ?, '')",
+    [key, now, EMPTY_NOTICE_KIND],
+  );
+  await notifyAdmins(env, bot, text);
+  return true;
+}
+
 async function markDelivered(env, link, from) {
   const now = nowSeconds();
   await run(
@@ -173,7 +201,7 @@ export async function deliverCoopLink(env, bot, chatId, from) {
       chatId,
       "🤝 همکاری با ما\n\nفعلاً لینک آزاد نیست؛ همین که لینک تازه اضافه شود، از همین دکمه می‌گیری.",
     );
-    await notifyAdmins(
+    await notifyAdminsOnce(
       env,
       bot,
       "⚠️ لینک همکاری آزاد تمام شد و یک نفر درخواست داد. لینک تازه از «پنل مدیریت → 🔗 لینک‌های همکاری» اضافه کن.",

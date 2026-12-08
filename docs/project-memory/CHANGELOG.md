@@ -7,6 +7,23 @@
 
 ## [Unreleased] — ۲۰۲۶-۱۲-۰۸
 
+### Fixed — دور امنیتی: خطاهای بی‌صدا، جاب‌های کهنه، اعلان تکراری
+
+- **چرا:** ریویو نشان داد ۵۵ بلوک `except Exception` هیچ اثری از خطا نمی‌گذاشتند؛
+  جاب‌های `done` تا ابد در D1 می‌ماندند؛ و هر همکار تازه یک اعلان
+  «لینک آزاد نیست» به مالک می‌فرستاد.
+- **کد:** هر بلوک بی‌صدا حالا یک `log.debug(..., exc_info=True)` دارد و **همان**
+  رفتار قبلی (`return`/`continue`/`pass`) را حفظ می‌کند؛ `_tunnel_task` تسک را
+  تا پایان نگه می‌دارد و خطایش را `log.warning` می‌کند؛ cron ابری
+  `DELETE FROM jobs WHERE state='done' AND updated_at < now-7d` را اجرا می‌کند؛
+  `notifyAdminsOnce` در `cloud/src/coop.js` با نشانه در `bot_events` حداکثر یک
+  اعلان در ساعت می‌فرستد.
+- **تست:** `pytest` → **958 passed** (۳ تست تازه در `tests/test_html_escaping.py`)،
+  `node --test` → **36 passed** (تست prune با ۵ جاب و تست throttle)، `ruff` سبز.
+  ورژن ابری: `45fdaadf-c1d7-4229-9a2c-1accdf94e8bc`.
+- **یادداشت:** HTML موجود در پنل مشتری و hub از قبل escape می‌شد؛ تست تازه این را
+  قفل می‌کند (نقش نام مشتری/پلن با `<` و `&`).
+
 ### Added — روشن‌شدن خودکار با لاگ‌ون ویندوز
 
 - **چرا:** مالک بعد از هر بوت باید دستی `run --confirm-live` می‌زد؛ VBS قبلی

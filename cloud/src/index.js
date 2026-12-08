@@ -292,6 +292,11 @@ async function maintenance(env) {
 
     await run(env, "DELETE FROM bot_events WHERE at < ?", [now - 30 * 86400]);
     await run(env, "DELETE FROM engine_events WHERE at < ?", [now - 30 * 86400]);
+    // Finished jobs are receipts, not state: a week is plenty to look one up.
+    // Queued, leased and failed rows stay so nothing still owed is lost.
+    await run(env, "DELETE FROM jobs WHERE state='done' AND updated_at < ?", [
+      now - 7 * 86400,
+    ]);
   } catch (error) {
     try {
       await run(env, "INSERT INTO incidents (at, kind, detail) VALUES (?, 'cron_error', ?)", [

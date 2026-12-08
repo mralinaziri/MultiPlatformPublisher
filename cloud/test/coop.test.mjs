@@ -278,3 +278,42 @@ test("a pasted fragment without an invite or bot name is refused", () => {
   assert.equal(normalizeLink("ab"), null);
   assert.equal(normalizeLink("+AbC123"), "https://t.me/+AbC123");
 });
+
+test("the empty-pool warning reaches the owner at most once an hour", async () => {
+  const env = makeEnv();
+  const bot = await syncManager(env);
+
+  const telegram = fakeTelegram();
+  try {
+    // No free link at all: every tap would warn the owner without the throttle.
+    await send(env, bot, {
+      update_id: 1,
+      message: {
+        message_id: 5,
+        chat: { id: 900, type: "private" },
+        from: { id: 900, first_name: "زائر" },
+        text: "🤝 همکاری با ما",
+      },
+    });
+    await send(env, bot, {
+      update_id: 2,
+      message: {
+        message_id: 6,
+        chat: { id: 901, type: "private" },
+        from: { id: 901, first_name: "زائر دوم" },
+        text: "🤝 همکاری با ما",
+      },
+    });
+    const ownerWarnings = telegram
+      .sentTexts()
+      .filter((call) => String(call.body.chat_id) === String(OWNER))
+      .filter((call) => String(call.body.text).includes("تمام شد"));
+    assert.equal(ownerWarnings.length, 1);
+    const marked = await env.MPP_DB.prepare(
+      "SELECT COUNT(*) AS n FROM bot_events WHERE kind='coop_empty'",
+    ).first();
+    assert.equal(marked.n, 1);
+  } finally {
+    telegram.restore();
+  }
+});

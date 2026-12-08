@@ -563,3 +563,33 @@ test("cron leaves an already-correct webhook alone", async () => {
     globalThis.fetch = original;
   }
 });
+
+test("cron drops done jobs older than a week and keeps every open one", async () => {
+  const env = makeEnv();
+  const now = Math.floor(Date.now() / 1000);
+  const insert = (jobId, state, updatedAt) =>
+    env.MPP_DB.prepare(
+      "INSERT INTO jobs (job_id, kind, state, attempts, max_attempts, lease_until, created_at, updated_at) VALUES (?,?,?,1,5,0,1,?)",
+    )
+      .bind(jobId, "ping", state, updatedAt)
+      .run();
+  await insert("old-done", "done", now - 9 * 86400);
+  await insert("fresh-done", "done", now - 3600);
+  await insert("old-queued", "queued", now - 40 * 86400);
+  await insert("old-failed", "failed", now - 40 * 86400);
+  await insert("old-leased", "leased", now - 40 * 86400);
+
+  const ctx = makeCtx();
+  await worker.scheduled({}, env, ctx);
+  await Promise.all(ctx.waits);
+
+  const left = await env.MPP_DB.prepare(
+    "SELECT job_id FROM jobs ORDER BY job_id",
+  ).all();
+  // A done job older than a week goes; a fresh one and every job still owed
+  // (queued, failed, or leased — the lease is returned to the queue) stay.
+  assert.deepEqual(
+    left.results.map((entry) => entry.job_id),
+    ["fresh-done", "old-failed", "old-leased", "old-queued"],
+  );
+});
