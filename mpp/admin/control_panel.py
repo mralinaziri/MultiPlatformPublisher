@@ -32,6 +32,16 @@ MAX_ROWS = 12
 PROMPT_TTL_SECONDS = 600
 
 
+def _forget_tunnel_job(jobs: set, task: "asyncio.Task") -> None:
+    """Drop a finished tunnel task and log the error it died with."""
+    jobs.discard(task)
+    if task.cancelled():
+        return
+    error = task.exception()
+    if error is not None:
+        log.warning("tunnel action failed: %s", error, exc_info=error)
+
+
 def _tomans(value: int) -> str:
     return f"{int(value):,} تومان"
 
@@ -128,6 +138,7 @@ class ControlPanel:
                 full_name=full_name,
             ) or None
         except Exception:  # noqa: BLE001 - a DB hiccup must not crash polling
+            log.debug("_customer_for: ignored error", exc_info=True)
             return None
 
     def has_panel(self, user_id: Any) -> bool:
@@ -140,6 +151,7 @@ class ControlPanel:
         try:
             customer = self.app.payments.find_customer(str(user_id or "").strip())
         except Exception:  # noqa: BLE001 - no record means no panel
+            log.debug("has_panel: ignored error", exc_info=True)
             return False
         if not customer:
             return False
@@ -461,6 +473,7 @@ class ControlPanel:
         try:
             row = self.app.onboarding.row(int(customer["id"]))
         except Exception:  # noqa: BLE001 - a missing checklist must not crash
+            log.debug("_funnel_state: ignored error", exc_info=True)
             row = {}
         policy = self._channel_policy()
         channel_status = str(((row.get("channel") or {}).get("status")) or "")
@@ -872,6 +885,7 @@ class ControlPanel:
                 f"receipt-{int(time.time())}-{user_id}",
             )
         except Exception:  # noqa: BLE001 - the DB record keeps the file_id
+            log.debug("handle_receipt: ignored error", exc_info=True)
             saved_path = ""
         try:
             receipt = await asyncio.to_thread(
@@ -1239,6 +1253,7 @@ class ControlPanel:
         try:
             snap = quota.snapshot()
         except Exception:  # noqa: BLE001 - a count never blocks the panel
+            log.debug("_ai_usage_line: ignored error", exc_info=True)
             return "مصرف امروز: —"
         return (
             f"مصرف امروز: {snap['requests']} درخواست، {snap['tokens']} توکن، "
@@ -1580,6 +1595,7 @@ class ControlPanel:
         try:
             return int(self.app.payments.pending_count())
         except Exception:  # noqa: BLE001 - a count never blocks the menu
+            log.debug("_pending_payments: ignored error", exc_info=True)
             return 0
 
     async def _admin_route(
@@ -2483,7 +2499,9 @@ class ControlPanel:
         if jobs is None:
             jobs = self._tunnel_jobs = set()
         jobs.add(task)
-        task.add_done_callback(jobs.discard)
+        # A tunnel action that raises must not vanish: the callback keeps the
+        # task referenced until it finishes and then records its error.
+        task.add_done_callback(lambda finished: _forget_tunnel_job(jobs, finished))
 
     async def _run_tunnel_job(
         self, chat_id: Any, message_id: Any, work, label: str,
@@ -2678,6 +2696,7 @@ class ControlPanel:
         try:
             global_ai = bool(flow.enabled()) if flow is not None else False
         except Exception:  # noqa: BLE001 - an unreadable row must not break the view
+            log.debug("_subbots_view: ignored error", exc_info=True)
             global_ai = False
         lines = [
             "🤖 ربات‌ساز",
@@ -2761,6 +2780,7 @@ class ControlPanel:
         try:
             return self.app.onboarding.policy()
         except Exception:  # noqa: BLE001 - policy is optional
+            log.debug("_channel_policy: ignored error", exc_info=True)
             return {}
 
     def _channel_url(self, policy: dict[str, Any]) -> str:

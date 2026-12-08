@@ -84,6 +84,7 @@ class HybridService:
                 value = json.loads(row.value_json)
                 return {int(item) for item in value} if isinstance(value, list) else set()
         except Exception:  # noqa: BLE001 - a bad row is not a startup failure
+            log.debug("_load_managed: ignored error", exc_info=True)
             return set()
 
     def _customers_digest(self) -> str:
@@ -95,6 +96,7 @@ class HybridService:
                 value = json.loads(row.value_json)
                 return str(value) if isinstance(value, str) else ""
         except Exception:  # noqa: BLE001
+            log.debug("_customers_digest: ignored error", exc_info=True)
             return ""
 
     def _save_customers_digest(self, digest: str) -> None:
@@ -156,6 +158,7 @@ class HybridService:
         try:
             manager_id = int(self.app.manager_bot_account_id() or 0)
         except Exception:  # noqa: BLE001
+            log.debug("_bots_payload: ignored error", exc_info=True)
             manager_id = 0
         with self.app.db.session() as session:
             accounts = (
@@ -252,6 +255,7 @@ class HybridService:
 
             support_url = str(SUPPORT_URL or "")
         except Exception:  # noqa: BLE001
+            log.debug("_payments_payload: ignored error", exc_info=True)
             support_url = ""
         return {
             "card_number": str(settings.get("card_number") or ""),
@@ -464,6 +468,7 @@ class HybridService:
         try:
             queue = self.app.queue.stats()
         except Exception:  # noqa: BLE001
+            log.debug("status: ignored error", exc_info=True)
             queue = {}
         return {
             "enabled": self.enabled,

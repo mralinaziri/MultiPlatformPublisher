@@ -121,6 +121,7 @@ class BotUpdatePoller:
                 try:
                     account_id = self.app.manager_bot_account_id()
                 except Exception:  # noqa: BLE001
+                    log.debug("poll_once: ignored error", exc_info=True)
                     account_id = None
             if hybrid.cloud_manages(account_id):
                 # The Cloudflare webhook owns this token while the hybrid layer

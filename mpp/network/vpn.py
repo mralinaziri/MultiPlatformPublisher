@@ -136,6 +136,7 @@ class KillSwitch:
         try:
             ok = bool(self.validator())
         except Exception:  # noqa: BLE001 - fail closed
+            log.debug("is_safe: ignored error", exc_info=True)
             ok = False
         self._last_ok = ok
         self._last_check = now

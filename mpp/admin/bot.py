@@ -797,6 +797,7 @@ class AdminBot:
         try:
             stats = await asyncio.to_thread(service.stats)
         except Exception:  # noqa: BLE001 - the empty view is still useful
+            log.debug("_cooperation_reply: ignored error", exc_info=True)
             stats = {}
         text, markup = coop_texts.no_task_view(stats)
         await self.send(chat_id, text, reply_markup=markup)

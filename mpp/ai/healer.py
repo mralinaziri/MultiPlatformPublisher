@@ -136,11 +136,13 @@ def build_health(app: Any) -> dict[str, Any]:
             for row in app.tunnel_profiles.list_profiles()
         ]
     except Exception:  # noqa: BLE001
+        log.debug("build_health: ignored error", exc_info=True)
         profiles = []
 
     try:
         settings = app.ai_assistant.public()
     except Exception:  # noqa: BLE001
+        log.debug("build_health: ignored error", exc_info=True)
         settings = {}
 
     logs = _recent_errors(getattr(app.config.logging, "dir", Path("logs")))
@@ -330,6 +332,7 @@ class HealToolbox:
         try:
             status = self.app.tunnel.status(probe=True)
         except Exception:  # noqa: BLE001
+            log.debug("_tunnel_reconnect: ignored error", exc_info=True)
             status = {}
         if error:
             notes.append(error)
@@ -360,6 +363,7 @@ class HealToolbox:
                 try:
                     self.app.tunnel_profiles.select_active(int(wanted[-1]["id"]))
                 except Exception:  # noqa: BLE001
+                    log.debug("_tunnel_import: ignored error", exc_info=True)
                     pass
             result = self.app.tunnel_profiles.connect_active()
             connected = not (isinstance(result, dict) and result.get("error"))
@@ -443,6 +447,7 @@ class HealerChat:
         try:
             settings = self.app.ai_assistant.public()
         except Exception:  # noqa: BLE001
+            log.debug("ask: ignored error", exc_info=True)
             settings = {}
         if not settings.get("enabled"):
             return self._guidance(

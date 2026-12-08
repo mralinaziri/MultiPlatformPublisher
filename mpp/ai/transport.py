@@ -21,6 +21,7 @@ unreachable listener so the caller can refuse instead of connecting directly.
 
 from __future__ import annotations
 
+import logging
 import socket
 import ssl
 import time
@@ -37,6 +38,8 @@ from ..platforms.proxy import (
     normalize_proxy_url,
     redact_proxy_url,
 )
+
+log = logging.getLogger(__name__)
 
 SOCKS_SCHEMES = ("socks5://", "socks5h://")
 HTTP_SCHEMES = ("http://", "https://")
@@ -265,6 +268,7 @@ def proxy_status(proxy_url: str, *, probe: bool = True) -> ProxyStatus:
     try:
         url = normalize_proxy_url(proxy_url)
     except Exception:  # noqa: BLE001 - a bad setting must not break a screen
+        log.debug("proxy_status: unparsable proxy setting", exc_info=True)
         return ProxyStatus()
     if not url:
         return ProxyStatus()

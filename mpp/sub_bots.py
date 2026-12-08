@@ -768,6 +768,7 @@ def account_status_view(
         try:
             plan = app.plans.get(customer["plan_code"])
         except Exception:  # noqa: BLE001 - show the code when the plan is gone
+            log.debug("account_status_view: ignored error", exc_info=True)
             plan = None
         if plan:
             plan_name = plan.get("name") or plan_name
@@ -1406,6 +1407,7 @@ class SubBotService:
                     return 0
                 return int(json.loads(row.value_json) or 0)
         except Exception:  # noqa: BLE001 - a bad row must not stop polling
+            log.debug("_stored_offset: ignored error", exc_info=True)
             return 0
 
     def _save_offset(self, account_id: int, offset: int) -> None:

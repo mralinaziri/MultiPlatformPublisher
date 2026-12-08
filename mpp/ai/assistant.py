@@ -733,6 +733,7 @@ def _safe_error_text(response: httpx.Response) -> str:
     try:
         body = response.text
     except Exception:  # noqa: BLE001 - body may be unreadable
+        log.debug("_safe_error_text: ignored error", exc_info=True)
         return f"HTTP {response.status_code}"
     try:
         parsed = json.loads(body or "{}")

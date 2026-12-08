@@ -93,6 +93,7 @@ class AiSupportFlow:
         try:
             state = self.app.ai_assistant.public()
         except Exception:  # noqa: BLE001 - an unreadable row means "off"
+            log.debug("enabled: ignored error", exc_info=True)
             return False
         return bool(state.get("enabled") and state.get("api_key_present"))
 

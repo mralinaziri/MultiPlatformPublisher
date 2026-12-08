@@ -13,11 +13,14 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+import logging
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 # https://t.me/+HASH and https://t.me/joinchat/HASH
 _INVITE_RE = re.compile(
@@ -334,6 +337,7 @@ class TelegramJoiner:
             try:
                 entity = await client.get_entity(invite.value)
             except Exception:  # noqa: BLE001 - best effort title only
+                log.debug("join: could not read the chat title", exc_info=True)
                 entity = None
         except Exception as exc:  # noqa: BLE001 - report per link, never abort the batch
             wait = flood_wait_seconds(exc)

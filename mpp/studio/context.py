@@ -66,10 +66,12 @@ class StudioContext(QObject):
             try:
                 snapshot["ai"] = self.app.ai_assistant.public()
             except Exception:  # noqa: BLE001
+                log.debug("_load: ignored error", exc_info=True)
                 snapshot["ai"] = {}
             try:
                 snapshot["quota"] = self.app.ai_quota.snapshot()
             except Exception:  # noqa: BLE001
+                log.debug("_load: ignored error", exc_info=True)
                 snapshot["quota"] = {}
             snapshot["at"] = datetime.now().isoformat()
             self.snapshot = snapshot

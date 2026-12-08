@@ -441,6 +441,7 @@ class PublishRouteService:
             try:
                 account_id = self.default_account_id(platform)
             except Exception:  # noqa: BLE001 - fall back to a synthetic row
+                log.debug("_account_for: ignored error", exc_info=True)
                 account_id = None
             if account_id:
                 account = session.get(Account, int(account_id))

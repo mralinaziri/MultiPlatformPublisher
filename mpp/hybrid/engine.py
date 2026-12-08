@@ -79,12 +79,14 @@ def resources() -> tuple[float, float]:
     try:
         import psutil  # type: ignore
     except Exception:  # noqa: BLE001 - an optional dependency
+        log.debug("resources: ignored error", exc_info=True)
         return 0.0, 0.0
     try:
         return float(psutil.cpu_percent(interval=None)), float(
             psutil.virtual_memory().percent
         )
     except Exception:  # noqa: BLE001
+        log.debug("resources: ignored error", exc_info=True)
         return 0.0, 0.0
 
 
@@ -277,6 +279,7 @@ class HybridEngine:
         try:
             queue = self.app.queue.stats()
         except Exception:  # noqa: BLE001
+            log.debug("_heartbeat: ignored error", exc_info=True)
             queue = {}
         cpu, memory = resources()
         try:

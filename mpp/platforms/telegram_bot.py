@@ -270,6 +270,7 @@ class TelegramBotAdapter(BaseAdapter):
                 return "denied"
             return "unknown"
         except Exception:  # noqa: BLE001 - fail closed
+            log.debug("check_permission: ignored error", exc_info=True)
             return "unknown"
 
         if not status:

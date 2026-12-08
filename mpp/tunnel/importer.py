@@ -31,9 +31,11 @@ def _b64(text: str) -> str:
     try:
         return base64.urlsafe_b64decode(value).decode("utf-8")
     except Exception:  # noqa: BLE001 - a broken link is a user error
+        log.debug("_b64: ignored error", exc_info=True)
         try:
             return base64.b64decode(value).decode("utf-8")
         except Exception:  # noqa: BLE001
+            log.debug("_b64: ignored error", exc_info=True)
             return ""
 
 

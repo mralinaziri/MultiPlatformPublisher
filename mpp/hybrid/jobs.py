@@ -80,6 +80,7 @@ def _bot_update(app, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         try:
             plan = app.plans.get(plan_code)
         except Exception:  # noqa: BLE001 - an unknown code is not a receipt
+            log.debug("_bot_update: ignored error", exc_info=True)
             plan = None
         sender = ((update.get("message") or {}).get("from") or {})
         if plan:

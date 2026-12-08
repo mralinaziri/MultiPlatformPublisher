@@ -940,12 +940,14 @@ class HubUI:
             # Read-only: opening the product must never register a customer.
             customer = payments.find_customer(str(user_id))
         except Exception:  # noqa: BLE001 - the product card still renders
+            log.debug("_subscription_line: ignored error", exc_info=True)
             return "وضعیت اشتراک: در دسترس نیست."
         if not customer:
             return "وضعیت اشتراک: هنوز ثبت‌نام نکرده‌ای."
         try:
             overview = customers.overview(int(customer["id"]))
         except Exception:  # noqa: BLE001
+            log.debug("_subscription_line: ignored error", exc_info=True)
             return "وضعیت اشتراک: در دسترس نیست."
         if not overview:
             return "وضعیت اشتراک: هنوز ثبت‌نام نکرده‌ای."
@@ -971,6 +973,7 @@ class HubUI:
             try:
                 plans = service.list_plans(include_inactive=False)
             except Exception:  # noqa: BLE001 - a DB hiccup must not break the menu
+                log.debug("show_plans: ignored error", exc_info=True)
                 plans = []
         parts = ["📊 پلن‌های اشتراک", ""]
         if not plans:
@@ -1053,6 +1056,7 @@ class HubUI:
             try:
                 settings = payments.settings()
             except Exception:  # noqa: BLE001 - a missing card is handled below
+                log.debug("show_exam_pay: ignored error", exc_info=True)
                 settings = {}
         value = int(amount or 0)
         parts = [f"💳 خرید اشتراک {money(value // 10)} تومانی امتحان یار", ""]
@@ -1435,6 +1439,7 @@ class HubUI:
                     ) is not None:
                         sent += 1
                 except Exception:  # noqa: BLE001 - one blocked user must not stop the rest
+                    log.debug("notify_discounts: ignored error", exc_info=True)
                     continue
         return sent
 
@@ -2140,6 +2145,7 @@ class HubUI:
                 if await self.bot.send(user_id, text) is not None:
                     sent += 1
             except Exception:  # noqa: BLE001 - a blocked user must not stop the rest
+                log.debug("_run_broadcast: ignored error", exc_info=True)
                 continue
         await self._show(
             chat_id, None,

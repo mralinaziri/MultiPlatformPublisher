@@ -33,6 +33,7 @@ try:  # pragma: no cover - optional dependency
 
     PIL_AVAILABLE = True
 except Exception:  # noqa: BLE001 - Pillow is optional
+    log.debug("module: ignored error", exc_info=True)
     PIL_AVAILABLE = False
 
 STORY_WIDTH = 1080
@@ -409,6 +410,7 @@ def fit_image_story(source: Path, out_dir: Path, *, text: str = "",
             opened = ImageOps.exif_transpose(opened)
             foreground = opened.convert("RGB")
     except Exception:  # noqa: BLE001 - not an image
+        log.debug("fit_image_story: ignored error", exc_info=True)
         return None
 
     if background == "gradient":
@@ -510,6 +512,7 @@ def fit_video_story(source: Path, out_dir: Path) -> StoryAsset | None:
             cmd, capture_output=True, timeout=300, check=False,
         )
     except Exception:  # noqa: BLE001 - ffmpeg optional
+        log.debug("fit_video_story: ignored error", exc_info=True)
         return None
     if completed.returncode != 0 or not target.exists():
         return None

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import mimetypes
 import urllib.error
 import urllib.request
@@ -11,6 +12,8 @@ from typing import TYPE_CHECKING
 
 from ..core.platforms_result import PublishResult
 from .base import BaseAdapter, PreflightResult
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..core.delivery_manager import SendRequest
@@ -171,6 +174,10 @@ class RubikaAdapter(_JSONBotAdapter):
         except urllib.error.HTTPError as exc:
             return "denied" if exc.code in (400, 401, 403, 404) else "unknown"
         except Exception:  # noqa: BLE001 - network failure is not a verdict
+            log.debug(
+                "preflight: getChat failed for chat %s", destination_external_id,
+                exc_info=True,
+            )
             return "unknown"
         status = str(payload.get("status") or "").upper()
         if status and status not in {"OK", "SUCCESS"}:

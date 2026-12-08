@@ -186,6 +186,7 @@ class AiUsageQuota:
         try:
             raw = self.settings.raw()
         except Exception:  # noqa: BLE001 - a cap must never break the panel
+            log.debug("limits: ignored error", exc_info=True)
             raw = {}
         return QuotaLimits.from_settings(raw)
 

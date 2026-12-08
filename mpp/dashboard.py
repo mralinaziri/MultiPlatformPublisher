@@ -807,6 +807,7 @@ class TelegramLoginFlow:
                 try:
                     await client.disconnect()
                 except Exception:  # noqa: BLE001, S110 - a dead socket is not fatal
+                    log.debug("flow: ignored error", exc_info=True)
                     pass
 
         try:
