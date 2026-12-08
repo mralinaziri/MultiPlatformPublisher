@@ -27,7 +27,7 @@
 |---|---|---|---|
 | R-020 | آداپتور Telegram Bot با `getChatMember`/`getChat` | `TESTED` | `mpp/platforms/` |
 | R-021 | اکانت شخصی MTProto (Telethon) با Session رمزنگاری‌شده | `IMPLEMENTED` | `mpp/platforms/telegram_session.py` |
-| R-022 | تونل محلی برای Bot API (پورت محلی) | `IMPLEMENTED` | `mpp/tunnel/` |
+| R-022 | تونل محلی برای Bot API (پورت محلی) | `TESTED` | `mpp/tunnel/`, `tests/test_tunnel_stream_settings.py`, `tests/test_tunnel_xhttp.py` |
 | R-023 | آداپتور Mock برای تست بدون شبکه | `TESTED` | `mpp/platforms/` |
 | R-024 | Instagram: مسدود با `BLOCKED_BY_STORAGE_POLICY` (نه ارسال ناقص) | `IMPLEMENTED` | ماتریس آداپتورها |
 | R-025 | Bale و Rubika پشت Feature Toggle (فقط متن) | `IMPLEMENTED` | ماتریس آداپتورها |
@@ -45,14 +45,14 @@
 
 | شناسه | نیازمندی | وضعیت | شاهد |
 |---|---|---|---|
-| R-040 | `/start` فقط پیام خوشامد + منوی برند؛ بدون قیف انبوردینگ اجباری | `IN_PROGRESS` | `mpp/hub/ui.py` (commit‌نشده) |
-| R-041 | ورود به پنل فوروارد فقط با انتخاب صریح کاربر | `IN_PROGRESS` | `mpp/hub/ui.py` |
-| R-042 | ثبت سفارش/پیام در `hub_messages` حتی بدون اعلان تلگرامی | `IN_PROGRESS` | `mpp/hub/service.py` |
-| R-043 | آمار بازدید هر بخش بدون تاریخچهٔ شخصی | `IN_PROGRESS` | `hub_usage` |
-| R-044 | محتوا در دیتابیس، نه در سورس | `IN_PROGRESS` | `hub_content` |
+| R-040 | `/start` فقط پیام خوشامد + منوی برند؛ بدون قیف انبوردینگ اجباری | `IMPLEMENTED` | `mpp/hub/ui.py`؛ کامیت `ac525ee`؛ `tests/test_hub.py` (تست دارد، اجرای این دور انجام نشد) |
+| R-041 | ورود به پنل فوروارد فقط با انتخاب صریح کاربر | `IMPLEMENTED` | `mpp/hub/ui.py`، کامیت `ac525ee` |
+| R-042 | ثبت سفارش/پیام در `hub_messages` حتی بدون اعلان تلگرامی | `IMPLEMENTED` | `mpp/hub/service.py`، کامیت `ac525ee` |
+| R-043 | آمار بازدید هر بخش بدون تاریخچهٔ شخصی | `IMPLEMENTED` | `hub_usage`، کامیت `ac525ee` |
+| R-044 | محتوا در دیتابیس، نه در سورس | `IMPLEMENTED` | `hub_content`، کامیت `ac525ee` |
 
-> وضعیت `IN_PROGRESS` برای هاب به این دلیل است که کد آن در درخت کاری هست ولی
-> **commit نشده**؛ مرجع وضعیت، کد واقعی است (AGENTS.md بند ۴).
+> وضعیت هاب در ۲۰۲۶-۱۲-۰۸ اصلاح شد: کد در کامیت `ac525ee` است (نه «commit‌نشده»).
+> ارتقا به `TESTED`/`VERIFIED` فقط با اجرای واقعی روی ربات مالک؛ این دور اجرا نشد.
 
 ## ه. امنیت و عملیات
 
@@ -79,15 +79,16 @@
 | R-076 | آمار، تاریخچهٔ فعالیت و عدم نمایش لینک/دادهٔ سایر همکاران | `TESTED` | `stats()`، `events()`، `helper_history()` |
 | R-077 | پنل مدیریت فارسی: آمار، فیلتر/جست‌وجو، ویرایش، بازگرداندن، ربات‌ها | `IMPLEMENTED` | `CooperationCenterPage` (باز‌کردن پنل در این محیط تست نشده) |
 
-## و. معماری Always-On (تأییدشده، پیاده‌نشده)
+## و. معماری Always-On (تأییدشده، پیاده و منتشرشده؛ عملیاتی ۲۴/۷ تأییدنشده)
 
 | شناسه | نیازمندی | وضعیت | یادداشت |
 |---|---|---|---|
-| R-060 | Cloud با خاموش بودن کامپیوتر فعال بماند (وب‌هوک/API/صف) | `PLANNED` | هیچ کد Cloudflare در مخزن نیست |
-| R-061 | عملیات وابسته به Windows در صف ذخیره شود و پس از روشن شدن اجرا شود | `PLANNED` | صف محلی موجود است، صف مشترک نه |
-| R-062 | عملیات تکراری اجرا نشود (idempotency + lease) | `PLANNED` | ADR-004 |
-| R-063 | سلامت موتور با Heartbeat کنترل شود | `PLANNED` | هیچ heartbeat در کد نیست |
+| R-060 | Cloud با خاموش بودن کامپیوتر فعال بماند (وب‌هوک/API/صف) | `IMPLEMENTED` | `cloud/src/` + Cloudflare (`DEPLOYED` ۲۰۲۶-۱۲-۰۶، T-016)؛ پاسخ واقعی با PC خاموش دیده نشده (T-017/T-078) |
+| R-061 | عملیات وابسته به Windows در صف ذخیره شود و پس از روشن شدن اجرا شود | `IMPLEMENTED` | صف/lease ابری + `mpp/hybrid/` (`TESTED` محلی)؛ اعمال جاب `admin_command` روی موتور دیده شد (بخش ۱۳ CURRENT_STATE) |
+| R-062 | عملیات تکراری اجرا نشود (idempotency + lease) | `TESTED` | `tests/test_hybrid_engine.py`, `cloud/test/worker.test.mjs` (lease/claim تکراری) |
+| R-063 | سلامت موتور با Heartbeat کنترل شود | `TESTED` | `mpp/hybrid/engine.py` + `mpp/hybrid/service.py`, `tests/test_hybrid_engine.py` |
 | R-064 | Session و `api_hash` هرگز به Cloud نرود | ✅ قاعدهٔ ثابت | در ADR-004 قفل شده است |
 
-> **هشدار برای Agentها:** R-060 تا R-063 نباید در README یا گزارش‌ها «پیاده‌شده»
-> معرفی شوند. تنها سند معتبر برای وضعیت، همین جدول و `CURRENT_STATE.md` است.
+> **هشدار برای Agentها:** R-060 تا R-063 «پیاده و تست‌شده» هستند ولی **«۲۴/۷ عملیاتی» نیستند**؛
+> تا تست T-017/T-078 (کامپیوتر خاموش + پیام واقعی به ربات) هیچ سند یا گزارشی مجاز به
+> گفتن «۲۴/۷ تأیید شد» نیست. تنها سند معتبر وضعیت، همین جدول و `CURRENT_STATE.md` است.

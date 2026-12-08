@@ -16,9 +16,9 @@
 
 | سنجه | مقدار |
 |---|---|
-| فایل‌های tracked | ۳۴۷ |
-| Commitهای تاریخچه | ۳۴ |
-| تست‌های collect‌شده | ۸۴۷ |
+| فایل‌های tracked | ۴۳۴ (`git ls-files \| wc -l` → 434) |
+| Commitهای تاریخچه | ۷۷ (`git rev-list --count HEAD` روی `2a628a1` → 77) |
+| تست‌های collect‌شده | ۹۶۵ در درخت کاری اصلی / ۹۴۲ روی HEAD کامیت‌شده (اندازه‌گیری ۲۰۲۶-۱۲-۰۸) |
 | زبان اصلی | Python (پروژه: `mpp/`, تست: `tests/`) |
 | CI | `.github/workflows/ci.yml` (Windows: compileall + ruff + pytest) |
 | اسکن Secret در CI | `.github/workflows/secret-scan.yml` (درخت کاری + کل تاریخچه) |
@@ -55,9 +55,9 @@
 ## ۳. وضعیت درخت کاری در لحظهٔ ثبت
 
 ```text
-Branch: main
-Working tree: clean (هیچ فایل modified یا untracked ندارد)
-HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی حافظه)
+Branch: feat/night-2026-12-08-b — worktree جداگانه `E:/Work/tg-b-2026-12-08`
+Working tree: ۲۰ ورودی commit‌نشده در درخت کاری اصلی (مال ایجنت A: `mpp/downloader.py`، `mpp/ops/`، دو فایل تست)
+HEAD = 2a628a1  (۷۷ کامیت — اندازه‌گیری ۲۰۲۶-۱۲-۰۸)
 ```
 
 **تفسیر:** دو کار commit‌نشده در دو Commit جدا منتشر شد (به تصمیم مالک):
@@ -80,6 +80,9 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 | سیاست و رویهٔ Secret | ✅ | `SECURITY.md`, `docs/security/SECRET_MANAGEMENT.md` |
 
 ## ۵. نتیجهٔ بررسی‌های واقعی (این تاریخ)
+
+> **یادآوری:** اعداد این بخش **تاریخی** هستند (اجراهای ۲۰۲۶-۱۲-۰۵) و با اعداد امروز یکی نیستند.
+> آخرین اندازه‌گیری واقعی با فرمان و خروجی در بخش ۱۸ همین سند ثبت شده است.
 
 | بررسی | نتیجه |
 |---|---|
@@ -104,22 +107,23 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 
 ## ۶. آنچه **نباید** ادعا شود
 
-- ❌ «لایهٔ Cloud پیاده شده است» — هیچ کد Cloudflare/Worker/Heartbeat در مخزن نیست.
+- ✅ «لایهٔ Cloud پیاده شده است» — **اصلاح‌شده در ۲۰۲۶-۱۲-۰۸.** کد واقعی: `cloud/src/`
+  (index, admin, coop, engine, webhooks, telegram, …) و `mpp/hybrid/`؛ روی Cloudflare
+  منتشر شده (`DEPLOYED`، ۲۰۲۶-۱۲-۰۶). جملهٔ «هیچ کد Cloudflare در مخزن نیست» در
+  نسخهٔ پیشین این سند منقضی بود.
 - ❌ «هاب در محیط واقعی دیده شده است» — فقط تست خودکار سبز است؛ روی ربات واقعی اجرا نشده (`VERIFIED` نیست).
 - ❌ «همهٔ تست‌ها در CI سبز است» — آخرین اجرای محلی ملاک است، نه ادعا.
-- ❌ **«ربات ۲۴ ساعته / همیشه روشن است» — غلط است.** آنچه پیاده شده: (۱) پنجرهٔ انتشار
-  پیش‌فرض باز است (`window_enabled=false`، یعنی بدون ساعت‌های خاموشی)؛ (۲) `mpp
-  autostart enable` یک لانچر در Startup ویندوز می‌گذارد تا برنامه بعد از لاگین کاربر
-  مخفی بالا بیاید. آنچه **نیست**: هیچ لایهٔ Cloud/Heartbeat/Supervisor وجود ندارد
-  (ADR-004 → `PLANNED`)، پس با خواب/خاموشی کامپیوتر، قطع اینترنت، بستن اپ یا crash،
-  ربات پیام نمی‌گیرد و خودکار برنمی‌گردد.
+- ⚠️ **«ربات ۲۴ ساعته/عملیاتی» ادعا نمی‌شود.** آنچه پیاده و منتشر شده: Worker + D1 +
+  صف + Cron روی Cloudflare و Heartbeat/Supervisor/watchdog محلی (`mpp/hybrid/`، `mpp/ops/`، ADR-004).
+  آنچه **تأیید نشده**: تست انتها-به-انتها با کامپیوتر خاموش (T-017/T-078) و پاسخ واقعی
+  ربات در آن حالت. تا آن شاهد، عنوان «۲۴/۷ عملیاتی» ممنوع است.
 - ❌ «Gitleaks در CI اجرا می‌شود» — اسکنر داخلی اجرا می‌شود؛ Gitleaks فقط اگر نصب شود.
 
 ## ۷. قدم بعدی پیشنهادی
 
 1. T-003: فعال‌سازی GitHub Secret Scanning + Push Protection از پنل (تنها کار باقی‌مانده از بدهی انتشار).
 2. اجرای واقعی ربات و ارتقای هاب از `TESTED` به `VERIFIED` (شاهد: اجرا روی حساب مالک).
-3. T-010: تصمیم مالک دربارهٔ سرویس Cloud پیش از هر کد Always-On.
+3. T-078: تست واقعی «موتور خاموش + یک پیام به ربات» و ثبت نتیجه، تا ADR-004 از «منتشرشده» به «عملیاتی تأییدشده» ارتقا یابد.
 
 ## ۸. آخرین ارتقا — نسخهٔ UI (MPP Studio) — ۲۰۲۶-۱۲-۰۷
 
@@ -319,7 +323,7 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 | تسک‌های بی‌ارجاع | `_tunnel_task` تسک را نگه می‌دارد و خطا را warning می‌کند | `mpp/admin/control_panel.py` |
 | جاب‌های `done` | cron حذف بعد از ۷ روز | تست prune در `cloud/test/worker.test.mjs` |
 | اعلان «لینک آزاد نیست» | حداکثر ۱ در ساعت با نشانهٔ `bot_events.kind='coop_empty'` | تست throttle در `cloud/test/coop.test.mjs` |
-| عدد تست | pytest **958** / node **36** / ruff سبز | اجرای همین دور |
+| عدد تست | pytest **۹۶۵** (درخت کاری، ۲۰۲۶-۱۲-۰۸) / ۹۴۲ روی HEAD کامیت‌شده / node **۳۷** / ruff سبز | اندازه‌گیری همین دور — تعداد ذکرشدهٔ پیشین (۹۵۸/۳۶) کهنه است |
 
 ورژن ابری این دور: `45fdaadf-c1d7-4229-9a2c-1accdf94e8bc`.
 
@@ -338,3 +342,49 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 | کپشن بلند؟ | `branding.fit_html` در مرز تگ/entity می‌برد و تگ باز را می‌بندد (K-085 بسته شد) |
 
 اتصال: یک خط در `_maintenance_loop` (`mpp/app.py`) → `mpp.ops.report.run_due_report`.
+
+---
+
+## ۱۸. راستی‌آزمایی ادعاهای همین سند (ایجنت B — ۲۰۲۶-۱۲-۰۸)
+
+هر ردیف با فرمان واقعی سنجیده شد. مسیرها نسبت به ریشهٔ مخزن
+`E:/Work/فوروارد تلگرام`؛ کد commit‌شده روی `2a628a1`.
+
+| ادعای قبلی | واقعیت | شاهد (فرمان → خروجی) |
+|---|---|---|
+| ۳۴۷ فایل tracked | **۴۳۴** | `git ls-files \| wc -l` → `434` |
+| ۳۴ commit تاریخچه | **۷۷** | `git rev-list --count HEAD` → `77` (روی `2a628a1`) |
+| ۸۴۷ / ۹۵۸ تست | **۹۶۵** در درخت کاری اصلی، **۹۴۲** روی HEAD کامیت‌شده | `pytest tests --collect-only -q -p no:cacheprovider` → مجموع ۹۶۵ و ۹۴۲ |
+| node ۳۶ تست | **۳۷** | `cd cloud && node --test` → `tests 37 / pass 37 / fail 0` |
+| «هیچ کد Cloudflare در مخزن نیست» (بخش ۶) | **غلط** — ۱۰ فایل در `cloud/src/` | `ls cloud/src` → admin.js coop.js crypto.js db.js engine.js index.js light.js presence.js telegram.js webhooks.js |
+| مهاجرت‌های ابر: `0001`..`0003` | **درست** | `ls cloud/migrations \| wc -l` → `3` |
+| `mpp/downloader.py` (بخش ۱۱) | در HEAD کامیت‌نشده؛ فقط **untracked** در درخت کاری اصلی | `test -e mpp/downloader.py` روی worktree → MISS؛ در درخت اصلی → OK |
+| `mpp/ops/` (بخش ۱۷) | در HEAD کامیت‌نشده؛ فقط **untracked** در درخت کاری اصلی | `ls mpp/ops` در درخت اصلی → daily_digest.py، report.py، tunnel_watch.py |
+| اتصال `run_due_report` در `_maintenance_loop` | **درست** | `grep -n run_due_report mpp/app.py` → خط ۳۱۱۶ (import) و ۳۱۱۸ (await) |
+| `branding.fit_html` (K-085) | **درست** | `grep -n "def fit_html" mpp/branding.py` → خط ۴۹ |
+| `_tunnel_task` (T-090) | **درست** | `grep -n _tunnel_task mpp/admin/control_panel.py` → خط ۲۴۹۵ تعریف + ۴ محل استفاده |
+| «۵۵ بلوک بی‌صدا» (K-083) | اکنون **۹۸** `log.debug(..., exc_info=True)` و **۱۲۱** `exc_info=True` در کل `mpp/` | `grep -rn "exc_info=True" mpp/ \| wc -l` → `121`؛ با `log.debug(` → `98` |
+| ۷ تست ops (بخش ۱۷) | **درست** | `grep -c "^def test_" tests/test_ops_report.py` → `7` |
+| ۱۴ تست دانلودر (بخش ۱۱) | فایل ۱۶ تست دارد | `grep -c "^def test_" tests/test_downloader.py` → `16` |
+| `core.hooksPath` تنظیم است (T-004) | **درست** و در عمل اجرا شد | `git config --get core.hooksPath` → `.githooks`؛ در کامیت seed خروجی: «scan_secrets: clean (staged)» |
+
+**قاعدهٔ حاصل:** هر ادعای مربوط به `mpp/downloader.py` و `mpp/ops/` تا وقتی ایجنت A آن‌ها را
+کامیت نکند، «روی HEAD» نیست و باید با برچسب «commit‌نشده در درخت کاری اصلی» نوشته شود.
+
+---
+
+## ۱۹. فلوهای تأییدنشده — چه چیزی حساب واقعی می‌خواهد
+
+وضعیت‌های زیر با **کد** سنجیده شده‌اند (وجود فایل/تست)، نه با اجرا روی حساب واقعی تلگرام.
+هر ردیف `NEEDS_OWNER` تا وقتی مالک شاهد چت واقعی ندهد `VERIFIED` نمی‌شود.
+
+| فلو | وضعیت واقعی | چه چیزی لازم است |
+|---|---|---|
+| `/start` و منوی برند روی ربات واقعی | `NEEDS_OWNER` — کد و تست در `mpp/hub/` + `tests/test_hub.py` هست | یک `/start` واقعی از حساب مالک |
+| خرید درون‌رباتی + رسید (T-050) | `NEEDS_OWNER` — `tests/test_subbot_purchase.py` موجود | تپ پلن → کارت → عکس رسید → تصمیم مدیر |
+| دانلودر: آپلود واقعی فایل در چت | `NEEDS_OWNER` — `mpp/downloader.py` کامیت‌نشده | یک لینک واقعی و دیدن فایل در چت |
+| پنل ابری در ربات (`adm:*`) | `NEEDS_OWNER` — ۶۰ ارجاع `adm:` در `cloud/src/admin.js` | تپ دستی مالک روی دکمه‌ها |
+| تحویل لینک همکاری به کاربر واقعی | `NEEDS_OWNER` — فقط شناسه‌های تستی سنجیده شده | دو کاربر واقعی |
+| استارت خودکار/واچ‌داگ ویندوز | شواهد اجرای ۲۰۲۶-۱۲-۰۸ در بخش ۱۵ موجود؛ **این دور اجرا نشد** | تکرار `schtasks /run /tn MPP-Watchdog` |
+| پنجرهٔ گرافیکی Studio با ظاهر تازه | `NEEDS_OWNER` — فقط رندر بدون‌نمایش | بیلد و دیدن با چشم مالک (T-070) |
+| ۲۴/۷ با کامپیوتر خاموش | `NEEDS_OWNER` — تست انتها-به-انتها انجام نشده | T-017/T-078 |
