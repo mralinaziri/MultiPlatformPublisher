@@ -228,3 +228,26 @@ test("an owner tap on a sub-bot's adm: callback is not answered by the panel", a
   const { isAdmin } = await import("../src/admin.js");
   assert.equal(isAdmin(bot, OWNER), false);
 });
+
+test("a failing panel answers in the chat instead of dying silently", async () => {
+  const env = makeEnv();
+  const bot = await syncManager(env);
+  // The prompt state table is what a write path needs first; without it the
+  // handler throws, which used to look like a dead button.
+  env.MPP_DB.exec("DROP TABLE admin_state");
+  const telegram = fakeTelegram();
+  try {
+    await tap(env, bot, "adm:cla");
+    const texts = telegram.sentTexts().map((call) => call.body.text);
+    assert.ok(
+      texts.some((text) => /خطا داد/.test(text)),
+      `expected an error message, got: ${JSON.stringify(texts)}`,
+    );
+    // The update counts as handled, so the bot row is not left in an error
+    // state: the owner already saw the reason in the chat.
+    const botRow = await env.MPP_DB.prepare("SELECT last_error FROM bots").first();
+    assert.equal(botRow.last_error, null);
+  } finally {
+    telegram.restore();
+  }
+});

@@ -38,10 +38,14 @@ export function normalizeLink(raw) {
   value = value.replace(/^(www\.)?t\.me\//i, "");
   value = value.replace(/^telegram\.me\//i, "");
   if (!value) return null;
+  // A pasted fragment like "?startgroup=1" has no invite or bot name: sending
+  // it would hand the volunteer a t.me link that opens nothing.
+  if (value.startsWith("?") || value.startsWith("/") || value.startsWith(".")) return null;
   if (value.startsWith("+") || value.startsWith("joinchat/")) {
     return `https://t.me/${value}`;
   }
-  if (!/^[A-Za-z0-9_?=&%./-]{3,120}$/.test(value)) return null;
+  if (!/^[A-Za-z0-9_?=&%./+-]{3,120}$/.test(value)) return null;
+  if (!/[A-Za-z0-9]{2,}/.test(value)) return null;
   return `https://t.me/${value}`;
 }
 
@@ -110,13 +114,29 @@ export async function claimLink(env, from) {
     );
     if (!free) return { status: "empty", link: null };
     const now = nowSeconds();
-    const result = await run(
-      env,
-      `UPDATE coop_links SET assigned_user_id=?, assigned_name=?, assigned_at=?, updated_at=?
-        WHERE id=? AND assigned_user_id=''`,
-      [userId, displayName(from), now, now, Number(free.id)],
-    );
-    const changes = Number((result && result.meta && result.meta.changes) || 0);
+    let changes = 0;
+    try {
+      const result = await run(
+        env,
+        `UPDATE coop_links SET assigned_user_id=?, assigned_name=?, assigned_at=?, updated_at=?
+          WHERE id=? AND assigned_user_id=''`,
+        [userId, displayName(from), now, now, Number(free.id)],
+      );
+      changes = Number((result && result.meta && result.meta.changes) || 0);
+    } catch (error) {
+      // Two taps at the same instant can race the one-link-per-user index. The
+      // winner already stored a link for this user, so show that one.
+      const raced = await row(
+        env,
+        "SELECT id, url, note FROM coop_links WHERE assigned_user_id=? ORDER BY id LIMIT 1",
+        [userId],
+      );
+      if (raced) {
+        await markDelivered(env, raced, from);
+        return { status: "same", link: raced };
+      }
+      continue;
+    }
     if (changes === 1) {
       await markDelivered(env, free, from);
       return { status: "assigned", link: free };

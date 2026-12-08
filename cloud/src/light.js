@@ -217,6 +217,22 @@ async function buttonView(env, config, button, userId) {
   return body ? { text: body, markup: null } : null;
 }
 
+/** Tell the chat that an edge answer failed, without leaking internals. */
+async function reportEdgeFailure(env, bot, chatId, error) {
+  const detail = String(error && error.message ? error.message : error).slice(0, 120);
+  try {
+    await sendText(
+      env,
+      bot,
+      chatId,
+      "⛔️ این بخش در ابر خطا داد. دوباره تلاش کن؛ اگر تکرار شد به متن خطا نیاز دارم:\n" +
+        detail,
+    );
+  } catch {
+    // The report itself must not throw out of the webhook.
+  }
+}
+
 function isPhoto(message) {
   if (Array.isArray(message.photo) && message.photo.length) return true;
   const document = message.document || {};
@@ -252,13 +268,24 @@ export async function handleTelegramUpdate(env, bot, update, engineOnline) {
     if (chatId == null) return { handled: true };
     // The owner's panel is answered here, from D1, so it never depends on the
     // Windows computer being awake.
+    // A panel that throws used to leave the owner with a dead tap and only a
+    // last_error row nobody reads: say what happened in the chat instead.
     if (data.startsWith("adm:")) {
-      if (await handleAdminCallback(env, bot, callback)) return { handled: true };
+      try {
+        if (await handleAdminCallback(env, bot, callback)) return { handled: true };
+      } catch (error) {
+        await reportEdgeFailure(env, bot, chatId, error);
+        return { handled: true };
+      }
     }
     // «همکاری با ما» hands out one cooperation link, straight from D1: the
     // owner is asleep and this must never wait in the engine queue.
     if (COOP_CALLBACKS.has(data)) {
-      await deliverCoopLink(env, bot, chatId, callback.from || {});
+      try {
+        await deliverCoopLink(env, bot, chatId, callback.from || {});
+      } catch (error) {
+        await reportEdgeFailure(env, bot, chatId, error);
+      }
       return { handled: true };
     }
     if (data === "sb:plans") {
@@ -385,7 +412,11 @@ export async function handleTelegramUpdate(env, bot, update, engineOnline) {
   }
 
   if (COOP_TEXTS.has(text) || command === "/help_us" || command === "/gift") {
-    await deliverCoopLink(env, bot, chatId, message.from || {});
+    try {
+      await deliverCoopLink(env, bot, chatId, message.from || {});
+    } catch (error) {
+      await reportEdgeFailure(env, bot, chatId, error);
+    }
     return { handled: true };
   }
 

@@ -270,3 +270,11 @@ test("the cooperation text button and /help_us reach the same cloud flow", async
     telegram.restore();
   }
 });
+
+test("a pasted fragment without an invite or bot name is refused", () => {
+  assert.equal(normalizeLink("?startgroup=1"), null);
+  assert.equal(normalizeLink("/joinchat/abc"), null);
+  assert.equal(normalizeLink("../../etc/passwd"), null);
+  assert.equal(normalizeLink("ab"), null);
+  assert.equal(normalizeLink("+AbC123"), "https://t.me/+AbC123");
+});
