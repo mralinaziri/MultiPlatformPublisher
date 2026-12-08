@@ -24,6 +24,18 @@ class CloudClientError(RuntimeError):
     """The cloud layer answered with an error or was unreachable."""
 
 
+def direct_opener() -> urllib.request.OpenerDirector:
+    """An opener that never uses the machine's configured proxy.
+
+    Windows keeps a system HTTP(S) proxy in the registry and urllib honours it
+    silently. The owner's tunnel client points that proxy at a loopback port, so
+    when the tunnel is down every cloud call failed with "connection refused"
+    and the Worker saw the engine as offline while Telegram still answered.
+    The Worker is a public HTTPS endpoint, so cloud traffic must stay direct.
+    """
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 class CloudClient:
     def __init__(
         self,
@@ -41,6 +53,7 @@ class CloudClient:
         self.admin_token = admin_token
         self.timeout = max(3.0, float(timeout))
         self.transport = transport
+        self._direct = direct_opener()
 
     # ---------------------------------------------------------------- transport
 
@@ -54,7 +67,7 @@ class CloudClient:
             f"{self.base_url}{path}", data=body, headers=headers, method=method
         )
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            with self._direct.open(request, timeout=self.timeout) as response:
                 raw = response.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")[:300]

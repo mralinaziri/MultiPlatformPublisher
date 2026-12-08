@@ -43,6 +43,9 @@ class BotUpdatePoller:
         # Set for a second bot account: a chat it joins becomes its destination.
         self.account_id = account_id
         self._stop = asyncio.Event()
+        # Exposed so an update delivered by the cloud can be run ON this loop
+        # instead of starting a second one in the hybrid engine thread.
+        self.loop: asyncio.AbstractEventLoop | None = None
 
     def _key(self, key: str) -> str:
         """Per-bot setting rows: two pollers must never share an offset."""
@@ -297,16 +300,20 @@ class BotUpdatePoller:
             log.exception("could not assign destination %s", chat_id)
 
     async def run_forever(self) -> None:
+        self.loop = asyncio.get_running_loop()
         log.info("%s polling started (channel_post + admin panel)", self.label)
-        if self.admin_bot is not None:
-            # Replace any older command menu with the fresh one on startup.
-            await self.admin_bot.register_commands()
-        while not self._stop.is_set():
-            handled = await self.poll_once()
-            if handled == 0:
-                # poll_once already sleeps on failures; a successful empty long
-                # poll returns immediately, so add a tiny guard against a busy loop.
-                await asyncio.sleep(0.2)
+        try:
+            if self.admin_bot is not None:
+                # Replace any older command menu with the fresh one on startup.
+                await self.admin_bot.register_commands()
+            while not self._stop.is_set():
+                handled = await self.poll_once()
+                if handled == 0:
+                    # poll_once already sleeps on failures; a successful empty long
+                    # poll returns immediately, so add a tiny guard against a busy loop.
+                    await asyncio.sleep(0.2)
+        finally:
+            self.loop = None
 
     async def handle_webhook_update(self, update: dict) -> None:
         """Process one update delivered by the cloud layer (no polling)."""

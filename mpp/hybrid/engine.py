@@ -109,6 +109,15 @@ class HybridEngine:
         self._jobs_failed = 0
         self._last_job_at = ""
         self._last_job_kind = ""
+        # Presence is reported by its own thread. A job that blocks (a Telegram
+        # call through a dead tunnel, a slow admin answer) used to starve the
+        # heartbeat, so a healthy process looked offline in the cloud panel.
+        self._beat_thread: threading.Thread | None = None
+        self._last_cycle_at = time.monotonic()
+        self._last_beat_ok_at = 0.0
+        self._stalled_since: float | None = None
+        self._beat_warned_at = 0.0
+        self._alive_at = 0.0
 
     # ------------------------------------------------------------------ control
 
@@ -119,6 +128,10 @@ class HybridEngine:
             target=self._run, name="hybrid-engine", daemon=True
         )
         self._thread.start()
+        self._beat_thread = threading.Thread(
+            target=self._beat_loop, name="hybrid-heartbeat", daemon=True
+        )
+        self._beat_thread.start()
         log.info(
             "hybrid engine started (id=%s, cloud=%s)",
             self.service.engine_id,
@@ -140,6 +153,7 @@ class HybridEngine:
             "last_heartbeat_at": self.service.last_heartbeat_at,
             "last_sync_at": self.service.last_sync_at,
             "uptime_seconds": int(time.monotonic() - self._started_at) if running else 0,
+            "stalled_seconds": int(self._stalled_for()) if self._stalled_since else 0,
         }
 
     # --------------------------------------------------------------------- loop
@@ -157,12 +171,11 @@ class HybridEngine:
                 now = time.monotonic()
                 if now - self.service.last_sync_at > self.cfg.sync_interval_seconds:
                     self._schedule_sync()
-                if now - self._beat_at > self.cfg.heartbeat_seconds:
-                    self._heartbeat()
-                    self._beat_at = now
                 busy = self._drain()
             except Exception:  # noqa: BLE001 - the loop must survive one bad cycle
                 log.exception("hybrid engine cycle failed")
+            self._last_cycle_at = time.monotonic()
+            self._touch_alive(self._last_cycle_at)
             # A queue that just handed out work is usually not empty; claim
             # again at once instead of sleeping a whole interval per tap.
             self._stop.wait(0.05 if busy else self._pause())
@@ -200,7 +213,67 @@ class HybridEngine:
 
         threading.Thread(target=run, name="hybrid-sync", daemon=True).start()
 
-    def _heartbeat(self) -> None:
+    def _beat_loop(self) -> None:
+        """Report presence on its own cadence, independent of job execution."""
+        every = max(1.0, float(self.cfg.heartbeat_seconds))
+        while not self._stop.is_set():
+            stalled = self._stalled_for()
+            self._heartbeat("stalled" if stalled > self._stall_limit() else "online")
+            self._watchdog()
+            self._stop.wait(every)
+
+    def _stall_limit(self) -> float:
+        return max(90.0, float(self.cfg.heartbeat_seconds) * 4)
+
+    def _stalled_for(self) -> float:
+        return time.monotonic() - self._last_cycle_at
+
+    def _watchdog(self) -> None:
+        """A cycle that never returns is a bug, not a quiet idle engine."""
+        if self._stalled_for() <= self._stall_limit():
+            if self._stalled_since is not None:
+                log.warning(
+                    "hybrid engine recovered after %.0fs without a completed cycle",
+                    time.monotonic() - self._stalled_since,
+                )
+                self._stalled_since = None
+            return
+        if self._stalled_since is None:
+            self._stalled_since = time.monotonic()
+            log.error(
+                "hybrid engine stalled: no completed cycle for %.0fs "
+                "(engine thread alive=%s, running jobs=%s); the heartbeat keeps "
+                "the cloud panel truthful and the watchdog restarts the process",
+                self._stalled_for(),
+                self._thread is not None and self._thread.is_alive(),
+                self._running,
+            )
+            self.service.last_error = "engine cycle stalled"
+
+    def _alive_path(self):
+        return self.app.config.data_dir / "engine-alive.json"
+
+    def _touch_alive(self, cycle_at: float) -> None:
+        """Breadcrumb for the Windows watchdog (a hung thread still has a PID)."""
+        now = time.monotonic()
+        if now - self._alive_at < 10.0:
+            return
+        self._alive_at = now
+        payload = {
+            "updated_at": time.time(),
+            "monotonic": cycle_at,
+            "heartbeat_ok_at": self._last_beat_ok_at,
+            "stalled": self._stalled_since is not None,
+            "running_jobs": self._running,
+        }
+        try:
+            path = self._alive_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload), encoding="utf-8")
+        except OSError:  # a read-only data dir must not stop the engine
+            pass
+
+    def _heartbeat(self, status: str = "online") -> None:
         try:
             queue = self.app.queue.stats()
         except Exception:  # noqa: BLE001
@@ -209,7 +282,7 @@ class HybridEngine:
         try:
             answer = self.service.client.heartbeat(
                 {
-                    "status": "online",
+                    "status": status,
                     "version": __version__,
                     "running_jobs": self._running,
                     "pending_jobs": int(queue.get("pending", 0) or 0),
@@ -225,12 +298,22 @@ class HybridEngine:
             self.service.last_heartbeat_at = time.time()
             self.service.cloud_state = "online"
             self.service.last_error = ""
+            self._last_beat_ok_at = time.time()
             if answer.get("pending_jobs"):
                 self.service.pending_jobs = int(answer["pending_jobs"])
         except Exception as exc:  # noqa: BLE001 - offline is a normal state
             self.service.cloud_state = "offline"
             self.service.last_error = str(exc)[:300]
-            log.debug("heartbeat failed: %s", exc)
+            # Once every five minutes is enough to identify the cause without
+            # flooding the log while the network is away.
+            now = time.monotonic()
+            if now - self._beat_warned_at > 300.0:
+                self._beat_warned_at = now
+                log.warning(
+                    "heartbeat failed (retrying every %.0fs): %s",
+                    max(2.0, float(self.cfg.heartbeat_seconds)),
+                    exc,
+                )
 
     def _drain(self) -> bool:
         """Claim and run one batch; ``True`` when the queue had work."""

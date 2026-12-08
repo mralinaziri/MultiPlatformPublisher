@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import time
+import urllib.request
 from dataclasses import replace
 
 import mpp.hybrid.engine as engine_module
 from mpp.hybrid.engine import HybridEngine, local_result, local_state, mark_job
+from mpp.hybrid.client import direct_opener
 from mpp.hybrid.service import HybridService
 
 
@@ -12,6 +14,7 @@ class FakeClient:
     def __init__(self) -> None:
         self.results = []
         self.claims = []
+        self.beats = []
 
     def claim(self, limit: int = 10, wait_seconds: float = 0):
         self.claims.append((limit, wait_seconds))
@@ -22,6 +25,7 @@ class FakeClient:
         return {"ok": True}
 
     def heartbeat(self, payload):
+        self.beats.append(dict(payload))
         return {"ok": True, "pending_jobs": 0}
 
 
@@ -136,6 +140,60 @@ def test_a_held_claim_keeps_the_short_pause(app):
     assert engine._drain() is False
     assert engine._held is True
     assert engine._pause() == engine.cfg.claim_interval_seconds
+
+
+def test_the_cloud_client_never_uses_the_windows_system_proxy():
+    """A dead local tunnel proxy must not make the Worker look unreachable."""
+    opener = direct_opener()
+    # Either the handler is gone entirely (a direct connection) or it carries
+    # an empty proxy map; both mean the registry proxy is never consulted.
+    handlers = [
+        item for item in opener.handlers if isinstance(item, urllib.request.ProxyHandler)
+    ]
+    assert all(not item.proxies for item in handlers)
+
+
+def test_the_heartbeat_keeps_beating_while_a_claim_blocks(app):
+    """Presence lives on its own thread: a blocked job cannot hide the engine."""
+    service = FakeService(app)
+    engine = HybridEngine(service)
+    engine.cfg = replace(
+        app.config.cloud,
+        heartbeat_seconds=1.0,
+        claim_interval_seconds=0.1,
+        claim_wait_seconds=0.0,
+    )
+    import threading
+
+    release = threading.Event()
+
+    def blocking_claim(limit: int = 10, wait_seconds: float = 0):
+        release.wait(1.0)
+        return {"jobs": []}
+
+    service.client.claim = blocking_claim  # type: ignore[method-assign]
+    engine.start()
+    try:
+        time.sleep(2.6)
+        assert len(service.client.beats) >= 2
+        assert engine.stats()["running"] is True
+    finally:
+        release.set()
+        engine.stop()
+
+
+def test_a_cycle_that_never_returns_is_reported_as_stalled(app):
+    service = FakeService(app)
+    engine = HybridEngine(service)
+    engine.cfg = replace(app.config.cloud, heartbeat_seconds=5.0)
+    engine._last_cycle_at -= 1000.0
+    engine._watchdog()
+    assert engine._stalled_since is not None
+    assert service.last_error == "engine cycle stalled"
+    # A later healthy cycle clears the flag again.
+    engine._last_cycle_at = time.monotonic()
+    engine._watchdog()
+    assert engine._stalled_since is None
 
 
 def test_the_service_is_inert_without_cloud_settings(app):

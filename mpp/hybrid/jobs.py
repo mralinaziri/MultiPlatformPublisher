@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -17,11 +18,34 @@ def _manager_account(app) -> int:
     return int(getattr(telegram, "admin_bot_account_id", 0) or 0)
 
 
+# One admin update may run an AI answer or a receipt flow. It still has to end:
+# a command that never returned used to hold the engine thread forever, so the
+# heartbeat stopped and the cloud reported the engine as offline while the
+# process was perfectly alive.
+ADMIN_UPDATE_TIMEOUT = 120.0
+
+
 def _hand_to_admin_panel(app, update: dict[str, Any]) -> None:
     poller = getattr(app, "bot_poller", None)
     if poller is None or not hasattr(poller, "handle_webhook_update"):
         raise UnsupportedKind("the manager bot poller is not running")
-    asyncio.run(poller.handle_webhook_update(update))
+    loop = getattr(poller, "loop", None)
+    if loop is None or loop.is_closed():
+        # No poller loop is running (startup, tests, a disabled poller): running
+        # the coroutine here cannot compete with a live loop.
+        asyncio.run(poller.handle_webhook_update(update))
+        return
+    future = asyncio.run_coroutine_threadsafe(
+        poller.handle_webhook_update(update), loop
+    )
+    try:
+        future.result(timeout=ADMIN_UPDATE_TIMEOUT)
+    except FutureTimeout as exc:
+        future.cancel()
+        raise UnsupportedKind(
+            "the manager bot did not answer within "
+            f"{int(ADMIN_UPDATE_TIMEOUT)}s"
+        ) from exc
 
 
 def _bot_update(app, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
