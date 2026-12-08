@@ -198,6 +198,15 @@ class HybridService:
                         "enabled": True,
                         "manager": account_id == manager_id,
                         "config": {
+                            # The cloud admin panel authorises its owner with the
+                            # same ids the local panel trusts.
+                            "admin_ids": [
+                                int(value)
+                                for value in (
+                                    getattr(self.app.config.telegram, "admin_ids", None) or []
+                                )
+                            ],
+                            "manager": account_id == manager_id,
                             "welcome": str(config.get("welcome") or ""),
                             "title": str(config.get("title") or ""),
                             "menus": config.get("menus") or [],

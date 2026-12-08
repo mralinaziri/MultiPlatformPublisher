@@ -114,11 +114,20 @@ def _admin_update(app, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return "done", {}
 
 
+def _admin_command(app, payload: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """A write the cloud panel accepted while this computer was away."""
+    from .commands import apply as apply_command
+
+    result = apply_command(app, payload)
+    return "done", result
+
+
 HANDLERS = {
     "ping": lambda app, payload: ("done", {"pong": True}),
     "bot_update": _bot_update,
     "channel_post": _channel_post,
     "admin_update": _admin_update,
+    "admin_command": _admin_command,
 }
 
 
