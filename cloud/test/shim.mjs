@@ -1,7 +1,7 @@
 // Local test harness: a real SQLite database (node:sqlite) behind the small D1
 // surface the Worker uses, an in-memory queue, and a fake Telegram Bot API.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { hmacHex, sha256Hex } from "../src/crypto.js";
 
@@ -66,9 +66,13 @@ export function makeEnv() {
     ENGINE_STALE_SECONDS: "300",
     JOB_LEASE_SECONDS: "120",
   };
-  env.MPP_DB.exec(
-    readFileSync(new URL("../migrations/0001_init.sql", import.meta.url), "utf8"),
-  );
+  // Every migration, in order: the harness must look like the deployed schema.
+  const migrations = new URL("../migrations/", import.meta.url);
+  for (const name of readdirSync(migrations)
+    .filter((file) => file.endsWith(".sql"))
+    .sort()) {
+    env.MPP_DB.exec(readFileSync(new URL(name, migrations), "utf8"));
+  }
   return env;
 }
 

@@ -5,6 +5,7 @@
 import { all, first, nowSeconds, row, run } from "./db.js";
 import { sendText } from "./telegram.js";
 import { enqueueJob } from "./engine.js";
+import { handleAdminCallback, handleAdminStart, handleAdminText } from "./admin.js";
 
 const SUPPORT_FALLBACK = "https://t.me/alinaziribot";
 const PAY_TTL_SECONDS = 900;
@@ -248,6 +249,11 @@ export async function handleTelegramUpdate(env, bot, update, engineOnline) {
     const chatId = callback.message && callback.message.chat && callback.message.chat.id;
     const userId = String((callback.from && callback.from.id) || "");
     if (chatId == null) return { handled: true };
+    // The owner's panel is answered here, from D1, so it never depends on the
+    // Windows computer being awake.
+    if (data.startsWith("adm:")) {
+      if (await handleAdminCallback(env, bot, callback)) return { handled: true };
+    }
     if (data === "sb:plans") {
       const view = await plansView(env);
       await sendText(env, bot, chatId, view.text, view.markup);
@@ -365,6 +371,12 @@ export async function handleTelegramUpdate(env, bot, update, engineOnline) {
   if (!text || chatType !== "private") return { handled: true };
   const command = text.startsWith("/") ? text.split(/[\s@]/)[0].toLowerCase() : "";
 
+  // An owner answering a panel prompt (card number, plan price) must not fall
+  // through to the engine queue: the prompt belongs to the cloud panel.
+  if (!command && (await handleAdminText(env, bot, message))) {
+    return { handled: true };
+  }
+
   // A reply-keyboard button («منوی اصلی») arrives as plain text, not as a
   // command or a callback. Without this it fell through to the desktop, so the
   // bot looked deaf while the PC was away.
@@ -382,6 +394,10 @@ export async function handleTelegramUpdate(env, bot, update, engineOnline) {
         return { handled: true };
       }
     }
+  }
+
+  if (command === "/start" && (await handleAdminStart(env, bot, chatId, userId))) {
+    return { handled: true };
   }
 
   if (command === "/start") {
