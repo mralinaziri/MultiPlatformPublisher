@@ -47,14 +47,13 @@ HELP_US_TEXT = (
 
 HELP_US_JOIN = {"text": "🙋 می‌خوام همکار باشم", "callback_data": "h:join"}
 
+# The cooperation flow is now one link per volunteer, handed out by the cloud
+# (cloud/src/coop.js) so it works while this computer is off. The old local
+# text promised five groups and a promo code, which the owner no longer wants.
 HELP_US_INTRO = (
     "🤝 همکاری با ما\n\n"
-    "در هر مرحله ۵ گروه برایت می‌فرستیم؛ ربات ما و ربات‌های خودت را به آن گروه‌ها "
-    "اضافه و ادمین کن.\n"
-    "ربات بعد از هر مرحله خودش بررسی می‌کند که ربات‌ها واقعاً در همان ۵ گروه اضافه "
-    "شده‌اند؛ اگر تأیید شد، ۵ گروه بعدی می‌آید و وقتی گروهی برای اضافه‌کردن نماند، "
-    "کد تخفیف اختصاصی‌ات را می‌گیری.\n\n"
-    "برای گرفتن اولین ۵ گروه، دکمهٔ زیر را بزن."
+    "دکمهٔ «همکاری با ما» را بزن تا یک لینک اختصاصی بگیری: همان لینک را باز کن، "
+    "عضو شو و ربات ما را در گروه ادمین کن."
 )
 
 
