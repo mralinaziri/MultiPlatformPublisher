@@ -342,14 +342,16 @@ def test_console_snapshot_never_waits_for_tunnel_socket_probes(app, monkeypatch)
 
     def slow_probe(*_args, **_kwargs):
         probes.append(time.perf_counter())
-        time.sleep(0.5)
+        time.sleep(1.0)
         return False
 
     monkeypatch.setattr(tunnel_core, "listener_ready", slow_probe)
     started = time.perf_counter()
     payload = _console_payload(app)
     elapsed = time.perf_counter() - started
-    assert elapsed < 0.25, f"console snapshot blocked on a socket probe for {elapsed:.2f}s"
+    # The probe costs 1.0s; half of that is still an unmissable block, and the
+    # wider margin keeps a loaded CI box from failing a correct snapshot.
+    assert elapsed < 0.5, f"console snapshot blocked on a socket probe for {elapsed:.2f}s"
     assert {"listener", "listener_ready", "ping_ms"} <= set(payload["tunnel"])
     assert payload["tunnel"]["listener_ready"] is False
 
