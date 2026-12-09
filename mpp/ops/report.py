@@ -1,0 +1,158 @@
+"""Owner-facing operational reports: the tunnel notice and the daily digest.
+
+One entry point, ``run_due_report(app)``, is called from the maintenance loop.
+It probes the local tunnel (only when a proxy is configured), sends the outage /
+recovery message directly — bypassing the tunnel, since that is the thing that
+is broken — and sends the daily digest when its hour has come.
+
+Nothing here raises into the engine: a failed report is a log line, and the
+state files keep the next attempt honest.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from .daily_digest import DailyDigest
+from .tunnel_watch import DEFAULT_PORT, TunnelWatch
+
+log = logging.getLogger(__name__)
+
+_REPORTS: dict[int, "OpsReport"] = {}
+
+
+def _proxy_url(app) -> str:
+    try:
+        return str(getattr(app.config.telegram, "proxy_url", "") or "").strip()
+    except AttributeError:
+        return ""
+
+
+def _tunnel_port(app) -> tuple[str, int]:
+    parsed = urlparse(_proxy_url(app))
+    host = parsed.hostname or "127.0.0.1"
+    port = int(parsed.port or DEFAULT_PORT)
+    return host, port
+
+
+def _state_dir(app) -> Path:
+    try:
+        return Path(app.config.data_dir) / "ops"
+    except AttributeError:
+        return Path("data") / "ops"
+
+
+class OpsReport:
+    """Per-app state holder for the two reports."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+        directory = _state_dir(app)
+        _, port = _tunnel_port(app)
+        self.watch = TunnelWatch(
+            port, throttle_seconds=30 * 60, state_path=directory / "tunnel-watch.json"
+        )
+        self.digest = DailyDigest(app, state_path=directory / "daily-digest.json")
+        self._last_error = ""
+
+    # ------------------------------------------------------------------ sends
+    def admin_ids(self) -> list[int]:
+        bot = getattr(self.app, "admin_bot", None)
+        ids: list[int] = []
+        if bot is not None:
+            ids = [int(value) for value in (getattr(bot, "admin_ids", set()) or [])]
+        if not ids:
+            try:
+                ids = [int(value) for value in self.app.config.telegram.admin_ids]
+            except AttributeError:
+                ids = []
+        return sorted(set(ids))
+
+    def _send_direct(self, chat_id: int, text: str) -> bool:
+        """Send without the tunnel: the notice must not need the broken path."""
+        bot = getattr(self.app, "admin_bot", None)
+        token = str(getattr(bot, "token", "") or "")
+        api_base = str(getattr(bot, "api_base", "") or "https://api.telegram.org")
+        if not token:
+            return False
+        from ..platforms.telegram_bot import TelegramBotAdapter
+
+        adapter = TelegramBotAdapter(
+            token, api_base, timeout=15, proxy_url="", require_proxy=False
+        )
+        try:
+            reply = adapter._request(
+                "sendMessage",
+                {"chat_id": chat_id, "text": text[:4096], "disable_web_page_preview": True},
+            )
+        except Exception as exc:  # noqa: BLE001 - reported, never raised
+            self._last_error = str(exc)[:200]
+            log.warning("ops report: direct send failed: %s", exc)
+            return False
+        return bool((reply or {}).get("ok"))
+
+    async def notify(self, text: str | None) -> bool:
+        if not text:
+            return False
+        ids = self.admin_ids()
+        if not ids:
+            log.warning("ops report: no owner id, notice kept in the log only")
+            log.info("ops report notice:\n%s", text)
+            return False
+        sent = False
+        for chat_id in ids:
+            if await asyncio.to_thread(self._send_direct, chat_id, text):
+                sent = True
+        if not sent:
+            log.warning("ops report: notice could not be delivered to the owner")
+        return sent
+
+    # ------------------------------------------------------------------- tick
+    def _probe(self) -> str | None:
+        if not _proxy_url(self.app):
+            # No tunnel configured: a closed 10808 is not our business.
+            self.watch.record_success()
+            return None
+        host, _port = _tunnel_port(self.app)
+        return self.watch.probe(host=host)
+
+    async def tick(self) -> dict[str, Any]:
+        result: dict[str, Any] = {"notice": "", "digest": False, "error": ""}
+        try:
+            was_down = bool(self.watch.down_since)
+            notice = self._probe()
+            if notice:
+                result["notice"] = "recovered" if was_down else "outage"
+                await self.notify(notice)
+            if self.digest.due():
+                text = await asyncio.to_thread(self.digest.build)
+                if await self.notify(text):
+                    self.digest.mark_sent()
+                    result["digest"] = True
+        except Exception as exc:  # noqa: BLE001 - the loop must keep going
+            result["error"] = str(exc)[:200]
+            log.exception("ops report failed")
+        result["tunnel"] = self.watch.snapshot()
+        return result
+
+
+def ops_report(app) -> OpsReport:
+    entry = _REPORTS.get(id(app))
+    if entry is None:
+        entry = _REPORTS[id(app)] = OpsReport(app)
+    return entry
+
+
+async def run_due_report(app) -> dict[str, Any]:
+    """The one call the maintenance loop makes."""
+    return await ops_report(app).tick()
+
+
+def tunnel_snapshot(app) -> dict[str, Any]:
+    """Tunnel state for ``/status``; empty when no report ran yet."""
+    entry = _REPORTS.get(id(app))
+    return entry.watch.snapshot() if entry is not None else {}

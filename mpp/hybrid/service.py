@@ -481,12 +481,23 @@ class HybridService:
             "last_heartbeat_at": self.last_heartbeat_at,
             "last_error": self.last_error,
             "engine": self._engine.stats() if self._engine is not None else {},
+            "tunnel": self._tunnel_state(),
             "local_queue": {
                 "pending": int(queue.get("pending", 0) or 0),
                 "publishing": int(queue.get("publishing", 0) or 0),
                 "active_jobs": int(queue.get("active_jobs", 0) or 0),
             },
         }
+
+    def _tunnel_state(self) -> dict[str, Any]:
+        """Tunnel health as the owner report last saw it (empty = not yet)."""
+        try:
+            from ..ops.report import tunnel_snapshot
+
+            return tunnel_snapshot(self.app)
+        except Exception:  # noqa: BLE001 - status must never fail
+            log.debug("status: tunnel state unavailable", exc_info=True)
+            return {}
 
     def snapshot(self) -> dict[str, Any]:
         """Status + the cloud's own view (owner token only, read-only)."""

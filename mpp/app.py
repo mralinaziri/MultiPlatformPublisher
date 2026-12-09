@@ -3103,6 +3103,11 @@ class App:
                 # dedicated collector loop also flushes them every second.
                 await asyncio.to_thread(self.bot_collector.process_pending)
                 await self._run_due_maintenance()
+                # The owner's own reports: a tunnel outage notice and one daily
+                # digest. Independent of the maintenance switches above.
+                from .ops.report import run_due_report
+
+                await run_due_report(self)
             except Exception:
                 log.exception("background maintenance iteration failed")
             await self.scheduler._sleep_interruptible(60.0)

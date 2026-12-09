@@ -282,6 +282,13 @@ class HybridEngine:
             log.debug("_heartbeat: ignored error", exc_info=True)
             queue = {}
         cpu, memory = resources()
+        tunnel: dict[str, Any] = {}
+        try:
+            from ..ops.report import tunnel_snapshot
+
+            tunnel = tunnel_snapshot(self.app)
+        except Exception:  # noqa: BLE001 - a heartbeat never fails on this
+            log.debug("_heartbeat: tunnel state unavailable", exc_info=True)
         try:
             answer = self.service.client.heartbeat(
                 {
@@ -296,6 +303,8 @@ class HybridEngine:
                     "cpu_percent": cpu,
                     "memory_percent": memory,
                     "uptime_seconds": int(time.monotonic() - self._started_at),
+                    "tunnel_down": bool(tunnel.get("down")),
+                    "tunnel_port": int(tunnel.get("port") or 0),
                 }
             )
             self.service.last_heartbeat_at = time.time()
