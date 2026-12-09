@@ -56,9 +56,10 @@
 
 ```text
 Branch: feat/night-2026-12-08-b — worktree جداگانه `E:/Work/tg-b-2026-12-08`
-Working tree: ۲۴ ورودی commit‌نشده در درخت کاری اصلی (مال ایجنت A: `mpp/downloader.py`، `mpp/ops/`،
-  `scripts/extract_ffmpeg.py`، `scripts/verify_mp3.py`، دو فایل تست، و ۱۵ فایل modified)
-HEAD = 2e3a58d  (۷۹ کامیت روی این برنچ — اندازه‌گیری ۲۰۲۶-۱۲-۰۹)
+Working tree (درخت اصلی، ۲۰۲۶-۱۲-۰۹): ۱۵ ورودی commit‌نشده = ۹ فایل modified +
+  ۶ فایل untracked (`mpp/downloader.py`، `scripts/extract_ffmpeg.py`، `scripts/verify_mp3.py`،
+  `tests/test_downloader.py`، و دو patch). `mpp/ops/` در همین دور در `8b52826` کامیت شد.
+HEAD = 2e3a58d (۷۹ کامیت روی این برنچ؛ main در همان زمان `a49c456`)
 ```
 
 **تفسیر:** دو کار commit‌نشده در دو Commit جدا منتشر شد (به تصمیم مالک):
@@ -351,6 +352,10 @@ HEAD = 2e3a58d  (۷۹ کامیت روی این برنچ — اندازه‌گی�
 هر ردیف با فرمان واقعی سنجیده شد. مسیرها نسبت به ریشهٔ مخزن
 `E:/Work/فوروارد تلگرام`؛ کد commit‌شده روی `2e3a58d` (پایهٔ `2a628a1`).
 
+**به‌روزرسانی همان روز:** درخت اصلی هنگام این دور چهار کامیت جلو رفت — `a30a6a1`،
+`8b52826` (`mpp/ops/` را کامیت کرد)، `cf36a2f` و `a49c456`. ردیف‌های زیر وضعیت
+`2a628a1` را نشان می‌دهند؛ پس از merge باید دوباره سنجیده شوند (`git rev-list --count 2a628a1..main` → `4`).
+
 | ادعای قبلی | واقعیت | شاهد (فرمان → خروجی) |
 |---|---|---|
 | ۳۴۷ فایل tracked | **۴۳۴** | `git ls-files \| wc -l` → `434` |
@@ -360,8 +365,8 @@ HEAD = 2e3a58d  (۷۹ کامیت روی این برنچ — اندازه‌گی�
 | «لایهٔ Cloud منتشر نشده» | **غلط** — نسخه زنده است | `curl -o /dev/null -w '%{http_code}' …/health` → `200` (`exit 0`)؛ `git ls-files 'cloud/*'` → ۲۰ فایل |
 | «هیچ کد Cloudflare در مخزن نیست» (بخش ۶) | **غلط** — ۱۰ فایل در `cloud/src/` | `ls cloud/src` → admin.js coop.js crypto.js db.js engine.js index.js light.js presence.js telegram.js webhooks.js |
 | مهاجرت‌های ابر: `0001`..`0003` | **درست** | `ls cloud/migrations \| wc -l` → `3` |
-| `mpp/downloader.py` (بخش ۱۱) | در HEAD کامیت‌نشده؛ فقط **untracked** در درخت کاری اصلی | `test -e mpp/downloader.py` روی worktree → MISS؛ در درخت اصلی → OK |
-| `mpp/ops/` (بخش ۱۷) | در HEAD کامیت‌نشده؛ فقط **untracked** در درخت کاری اصلی | `ls mpp/ops` در درخت اصلی → daily_digest.py، report.py، tunnel_watch.py |
+| `mpp/downloader.py` (بخش ۱۱) | هنوز در هیچ commitی نیست؛ فقط **untracked** در درخت کاری اصلی | `test -e mpp/downloader.py` روی worktree → MISS؛ `git ls-files mpp/downloader.py` → خروجی خالی |
+| `mpp/ops/` (بخش ۱۷) | هنگام اندازه‌گیری untracked بود؛ در `8b52826` روی **main** کامیت شد (در HEAD این برنچ هنوز نیست) | `git log --oneline -1 -- mpp/ops` → `8b52826`؛ `git ls-files mpp/ops` → ۴ فایل |
 | اتصال `run_due_report` در `_maintenance_loop` | **درست** | `grep -n run_due_report mpp/app.py` → خط ۳۱۱۶ (import) و ۳۱۱۸ (await) |
 | `branding.fit_html` (K-085) | **درست** | `grep -n "def fit_html" mpp/branding.py` → خط ۴۹ |
 | `_tunnel_task` (T-090) | **درست** | `grep -n _tunnel_task mpp/admin/control_panel.py` → خط ۲۴۹۵ تعریف + ۴ محل استفاده |

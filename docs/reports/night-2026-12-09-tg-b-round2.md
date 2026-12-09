@@ -141,6 +141,26 @@ scan_exit=0
 2. مالک: تأیید استثنای hook و وضعیت CI برای `docs/reports/`.
 3. سپس merge برنچ `feat/night-2026-12-08-b` (توسط مالک، نه ایجنت).
 
+## پینوشت (همان روز)
+
+درخت اصلی هنگام این دور چهار کامیت جلو رفت: `a30a6a1`، `8b52826` (که `mpp/ops/` را کامیت کرد)،
+`cf36a2f`، `a49c456`. برای همین شمارش‌های «۲۴ ورودی» و «`mpp/ops/` کامیت‌نشده» به‌روز شد:
+
+```text
+$ git rev-list --count 2a628a1..main
+4
+$ git status --short --untracked-files=all | wc -l
+15
+$ git ls-files mpp/ops | wc -l
+4
+$ git ls-files mpp/downloader.py | wc -l
+0
+```
+
+`mpp/downloader.py`، `tests/test_downloader.py`، `scripts/extract_ffmpeg.py` و
+`scripts/verify_mp3.py` همچنان untracked‌اند (مال ایجنت A). پس از merge این اعداد باید
+دوباره سنجیده شوند.
+
 ## DOCS_UPDATED
 
 - `README.md` — سه ادعای Cloud (جدول، عنوان بخش، جملهٔ متن) + یک خط «تأییدنشده».
