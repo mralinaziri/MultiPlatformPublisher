@@ -47,6 +47,7 @@ from .core import (
     StateManager,
     analyze_capacity,
 )
+from .core.ttl import delivery_ttl_hours
 from .customers import CustomerService, PaymentService, PlansService
 from .cooperation import BotMembershipVerifier, CooperationService
 from .customers.helpers import HelperService
@@ -3074,6 +3075,15 @@ class App:
         while not self.scheduler._stop.is_set():
             try:
                 await asyncio.to_thread(self.queue.expire_due)
+                stale = await asyncio.to_thread(
+                    self.queue.expire_stale_deliveries,
+                    delivery_ttl_hours(self.config),
+                )
+                if stale.get("deliveries"):
+                    log.info(
+                        "retired %d stale pending deliveries (TTL %s)",
+                        stale["deliveries"], stale.get("cutoff"),
+                    )
                 # Period roll and the daily reminder share one scan: a rolled
                 # quota decides whether the customer is still blocked.
                 report = await asyncio.to_thread(self.customers.run_period_maintenance)

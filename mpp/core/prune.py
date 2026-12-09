@@ -40,7 +40,9 @@ from ..database.models import (
 PROTECTED_STATUSES = frozenset(
     {"pending", "publishing", "needs_manager_review", "unknown_result"}
 )
-TERMINAL_STATUSES = frozenset({"published", "failed", "stopped", "expired_in_review"})
+TERMINAL_STATUSES = frozenset(
+    {"published", "failed", "stopped", "expired", "expired_in_review"}
+)
 
 
 @dataclass

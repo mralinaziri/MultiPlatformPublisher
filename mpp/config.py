@@ -71,6 +71,9 @@ class SchedulerConfig:
     permission_cache_seconds: int = 3600
     # A `publishing` claim older than this is treated as abandoned.
     claim_lease_seconds: int = 600
+    # A pending delivery older than this is retired as `expired` and never
+    # sent (0 disables). Keeps the queue clean after a long shutdown.
+    delivery_ttl_hours: float = 48.0
     # How many destinations ONE post may be sent to. 0 = every enabled
     # destination. A positive value rotates through the destinations so the
     # same groups are not always chosen first (Telegram rate limits / spam
@@ -400,6 +403,9 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
             max_concurrent_accounts=_as_int(sched.get("max_concurrent_accounts"), 1),
             permission_cache_seconds=_as_int(sched.get("permission_cache_seconds"), 3600),
             claim_lease_seconds=_as_int(sched.get("claim_lease_seconds"), 600),
+            delivery_ttl_hours=max(
+                0.0, _as_float(sched.get("delivery_ttl_hours"), 48.0)
+            ),
             max_destinations_per_job=max(0, _as_int(sched.get("max_destinations_per_job"), 0)),
             kill_switch_interval_seconds=_as_int(sched.get("kill_switch_interval_seconds"), 15),
             max_sends_per_minute=max(1, min(20, _as_int(sched.get("max_sends_per_minute"), 5))),

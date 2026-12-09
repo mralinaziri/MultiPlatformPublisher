@@ -1931,6 +1931,7 @@ def cmd_stop_stale(args, config: AppConfig) -> int:
             cutoff,
             reason=str(getattr(args, "reason", "stale_cleanup")),
             dry_run=not bool(getattr(args, "apply", False)),
+            target_status="expired" if getattr(args, "expire", False) else "stopped",
         )
     finally:
         app.close()
@@ -2910,6 +2911,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stale.add_argument("--older-than-hours", type=float, default=24.0)
     stale.add_argument("--reason", default="stale_cleanup")
+    stale.add_argument(
+        "--expire",
+        action="store_true",
+        help="mark them expired (TTL) instead of stopped",
+    )
     stale.add_argument("--apply", action="store_true", help="apply the stop (default: dry run)")
     stale.set_defaults(func=cmd_stop_stale)
 

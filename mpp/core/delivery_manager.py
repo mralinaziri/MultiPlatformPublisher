@@ -34,7 +34,7 @@ from .queue_manager import ClaimedDelivery, QueueManager
 log = logging.getLogger(__name__)
 
 ALLOWED_TRANSITIONS: dict[str, set[str]] = {
-    "pending": {"publishing", "stopped"},
+    "pending": {"publishing", "stopped", "expired"},
     "publishing": {
         "published", "failed", "needs_manager_review", "stopped", "unknown_result", "pending",
     },
@@ -42,6 +42,8 @@ ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     "failed": {"pending"},
     "needs_manager_review": {"pending", "stopped", "published", "expired_in_review"},
     "expired_in_review": set(),
+    # A delivery that got too old for the TTL sweep is terminal, not a failure.
+    "expired": set(),
     "stopped": {"pending"},
     "unknown_result": set(),
 }

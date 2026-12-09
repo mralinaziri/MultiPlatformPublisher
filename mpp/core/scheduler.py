@@ -177,11 +177,12 @@ class Scheduler:
         expired = 0
         if self.queue is not None:
             expired = await asyncio.to_thread(self.queue.expire_due)
+            expired_jobs = int(expired or 0)
         summary = {
             "reason": reason,
             "inflight_remaining": self._inflight,
             "timed_out": timed_out,
-            "expired_jobs": expired,
+            "expired_jobs": expired_jobs,
         }
         if self.on_drain is not None:
             try:

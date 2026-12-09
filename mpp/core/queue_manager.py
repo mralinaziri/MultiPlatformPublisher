@@ -50,6 +50,7 @@ TERMINAL_STATUSES = {
     "failed",
     "needs_manager_review",
     "expired_in_review",
+    "expired",
     "stopped",
     "unknown_result",
 }
@@ -238,6 +239,7 @@ class QueueManager:
             session.commit()
 
     def expire_due(self) -> int:
+        """Retire jobs past their own expiry (returns the job count)."""
         now = utcnow()
         expired = 0
         with self.db.session() as session:
@@ -269,12 +271,56 @@ class QueueManager:
             session.commit()
         return expired
 
+    def expire_stale_deliveries(self, ttl_hours: float, *, dry_run: bool = False) -> dict:
+        """Move ``pending`` deliveries older than ``ttl_hours`` to ``expired``.
+
+        Not ``failed``: nothing was sent and no platform error happened, so the
+        error statistics must not see it. ``0`` or a negative value disables the
+        sweep (the historical "nothing ever expires" behaviour).
+        """
+        try:
+            hours = float(ttl_hours)
+        except (TypeError, ValueError):
+            hours = 0.0
+        if hours <= 0:
+            return {"cutoff": None, "deliveries": 0, "dry_run": dry_run}
+        now = utcnow()
+        cutoff = now - timedelta(hours=hours)
+        with self.db.session() as session:
+            query = session.query(Delivery).filter(
+                Delivery.status == "pending",
+                Delivery.created_at < cutoff,
+            )
+            if dry_run:
+                return {
+                    "cutoff": cutoff.isoformat(timespec="seconds"),
+                    "deliveries": int(query.count()),
+                    "dry_run": True,
+                }
+            moved = int(
+                query.update(
+                    {
+                        Delivery.status: "expired",
+                        Delivery.last_error_code: "TTL_EXPIRED_DELIVERY",
+                        Delivery.last_error_text: (
+                            f"pending longer than {hours:g}h; never sent"
+                        ),
+                        Delivery.updated_at: now,
+                    },
+                    synchronize_session=False,
+                )
+                or 0
+            )
+            session.commit()
+        return {"cutoff": cutoff.isoformat(timespec="seconds"), "deliveries": moved, "dry_run": False}
+
     def stop_stale_pending(
         self,
         cutoff: datetime,
         *,
         reason: str = "stale_cleanup",
         dry_run: bool = True,
+        target_status: str = "stopped",
     ) -> dict:
         """Stop ``pending`` deliveries created before ``cutoff``.
 
@@ -286,6 +332,8 @@ class QueueManager:
         stale sweep from a real failure.
         """
         now = utcnow()
+        target = "expired" if str(target_status).lower() == "expired" else "stopped"
+        code = "TTL_EXPIRED_DELIVERY" if target == "expired" else "STALE_PENDING"
         with self.db.session() as session:
             rows = (
                 session.query(Delivery.id, Delivery.job_id)
@@ -305,6 +353,7 @@ class QueueManager:
                     "dry_run": True,
                     "cutoff": cutoff.isoformat(timespec="seconds"),
                     "reason": reason,
+                    "target_status": target,
                     "jobs": len(by_job),
                     "deliveries": len(rows),
                     "by_job": [
@@ -324,8 +373,8 @@ class QueueManager:
                     )
                     .update(
                         {
-                            Delivery.status: "stopped",
-                            Delivery.last_error_code: "STALE_PENDING",
+                            Delivery.status: target,
+                            Delivery.last_error_code: code,
                             Delivery.last_error_text: (
                                 f"pending at cutoff {cutoff.isoformat(timespec='seconds')} "
                                 f"({reason})"
@@ -397,6 +446,9 @@ class QueueManager:
                 "by_status": by_status,
                 "pending": by_status.get("pending", 0),
                 "publishing": by_status.get("publishing", 0),
+                # Stale rows left alone by the TTL sweep; kept apart from
+                # `failed` so the error rate stays honest.
+                "expired": by_status.get("expired", 0),
                 "needs_manager_review": by_status.get("needs_manager_review", 0),
                 "unknown_result": by_status.get("unknown_result", 0),
                 "active_jobs": queued_jobs,
