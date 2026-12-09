@@ -53,6 +53,8 @@ class HybridService:
         self.last_heartbeat_at = 0.0
         self.pending_jobs = 0
         self.last_error = ""
+        # Keys whose cloud edit still waits for this engine (K-074).
+        self._pending_settings: list[str] = []
         self.cloud_state = "unknown" if self.enabled else "disabled"
         self._engine = HybridEngine(self) if self.enabled else None
         self._started = False
@@ -290,6 +292,15 @@ class HybridService:
 
     # -------------------------------------------------------------------- sync
 
+    @staticmethod
+    def _payload_hash(value: Any) -> str:
+        """Stable content hash of a sync section (order and spacing free)."""
+        try:
+            blob = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+        except (TypeError, ValueError):
+            blob = repr(value)
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
     def sync(self) -> dict[str, Any]:
         if not self.enabled or self.client is None:
             return {"ok": False, "reason": "cloud layer is disabled"}
@@ -302,10 +313,17 @@ class HybridService:
             # allows 100k rows written per day, so a blind rewrite every five
             # minutes would exhaust it.
             changed = digest != self._customers_digest()
+            plans = self._plans_payload()
+            payments = self._payments_payload()
             payload = {
                 "bots": self._bots_payload(),
-                "plans": self._plans_payload(),
-                "payments": self._payments_payload(),
+                "plans": plans,
+                "payments": payments,
+                # K-074: the cloud holds these. While an owner edit waits for
+                # this engine, it refuses the local copy and keeps its value;
+                # once we send the same content back, it accepts us again.
+                "plans_hash": self._payload_hash(plans),
+                "payments_hash": self._payload_hash(payments),
                 "customers": customers if changed else [],
                 "customers_included": changed,
             }
@@ -318,6 +336,17 @@ class HybridService:
             self.last_sync_at = time.time()
             self.cloud_state = "online"
             self.last_error = ""
+            pending = sorted(
+                key
+                for key, value in (answer.get("settings") or {}).items()
+                if isinstance(value, dict) and value.get("pending")
+            )
+            if pending != self._pending_settings:
+                self._pending_settings = pending
+                log.info(
+                    "cloud settings waiting for this engine, local write skipped: %s",
+                    ", ".join(pending) if pending else "none",
+                )
             if changed:
                 self._save_customers_digest(digest)
             if self.config.webhook_managed:
