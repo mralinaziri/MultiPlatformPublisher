@@ -244,6 +244,55 @@ def test_any_link_sent_to_the_bot_is_downloaded(app, tmp_path):
     assert any("دانلود" in text for text in sent)
 
 
+def test_the_downloaded_file_is_uploaded_as_a_multipart_media(app, tmp_path):
+    """T-072 without a real account: the file goes out as the right method."""
+    from mpp.admin import AdminBot
+
+    media = tmp_path / "clip.mp4"
+    media.write_bytes(b"video")
+    item = DownloadedFile(
+        path=media, title="clip", kind="video",
+        mime="video/mp4", size=5,
+    )
+
+    class _Stub:
+        config = DownloaderConfig(directory=str(tmp_path))
+
+        async def fetch(self, url, *, audio_only=False):
+            return item
+
+    app.downloader = _Stub()
+    bot = AdminBot("123456:token", [1], app)
+    calls: list[tuple[str, dict, list]] = []
+
+    def fake_transport(method, fields=None, files=None):
+        calls.append((method, dict(fields or {}), list(files or [])))
+        return {"ok": True, "result": {"message_id": 77}}
+
+    bot._branding_transport = lambda: fake_transport  # type: ignore[method-assign]
+    sent: list[str] = []
+
+    async def fake_send(chat_id, text, reply_markup=None, parse_mode=None):
+        sent.append(text)
+
+    bot.send = fake_send  # type: ignore[method-assign]
+
+    asyncio.run(bot.handle_update({
+        "message": {
+            "chat": {"id": 1}, "from": {"id": 1},
+            "text": "اینو بفرست https://example.com/clip.mp4",
+        }
+    }))
+    assert calls, "no multipart upload happened"
+    method, fields, files = calls[0]
+    assert method == "sendVideo"
+    assert fields["chat_id"] == 1
+    assert files[0][0] == "video"
+    assert files[0][1] == "clip.mp4"
+    assert files[0][2] == b"video"
+    assert any("دانلود" in text for text in sent)
+
+
 def test_plain_admin_text_still_opens_the_panel(app, tmp_path):
     from mpp.admin import AdminBot
 

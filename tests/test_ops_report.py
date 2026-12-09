@@ -97,6 +97,58 @@ def test_digest_is_sent_once_a_day_and_lists_the_numbers(app):
     assert report.digest.due(morning + timedelta(days=1)) is True
 
 
+def test_a_failed_direct_send_falls_back_to_the_tunnel(app, monkeypatch):
+    """Section 17: direct first, then the proxied bot; never a raised error."""
+    from mpp.platforms import telegram_bot
+
+    report = OpsReport(app)
+    bot = type("Bot", (), {
+        "token": "123456:token", "api_base": "https://api.telegram.org",
+        "proxy_url": "socks5h://127.0.0.1:10808", "require_proxy": True,
+    })()
+    app.admin_bot = bot
+    report._send_direct = lambda chat_id, text: False  # type: ignore[method-assign]
+
+    seen: list[str] = []
+
+    class _FakeAdapter:
+        def __init__(self, token, api_base, **kwargs):
+            seen.append(str(kwargs.get("proxy_url")))
+
+        def _request(self, method, fields):
+            assert method == "sendMessage"
+            assert fields["chat_id"] == 1
+            return {"ok": True}
+
+    monkeypatch.setattr(telegram_bot, "TelegramBotAdapter", _FakeAdapter)
+    assert report._send_preferred(1, "نوشته") is True
+    assert seen == ["socks5h://127.0.0.1:10808"]
+
+
+def test_when_both_routes_fail_the_notice_only_goes_to_the_log(app, monkeypatch, caplog):
+    from mpp.platforms import telegram_bot
+
+    report = OpsReport(app)
+    app.admin_bot = type("Bot", (), {
+        "token": "123456:token", "api_base": "https://api.telegram.org",
+        "proxy_url": "socks5h://127.0.0.1:10808", "require_proxy": True,
+    })()
+    report._send_direct = lambda chat_id, text: False  # type: ignore[method-assign]
+
+    class _BrokenAdapter:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def _request(self, method, fields):
+            raise OSError("tunnel down")
+
+    monkeypatch.setattr(telegram_bot, "TelegramBotAdapter", _BrokenAdapter)
+    report.admin_ids = lambda: [1]  # type: ignore[method-assign]
+    with caplog.at_level("WARNING"):
+        assert asyncio.run(report.notify("نوشته")) is False
+    assert "could not be delivered" in caplog.text
+
+
 def test_digest_waits_for_its_hour():
     app_digest = DailyDigest(
         app=None, hour=9, tz_minutes=210,  # no data is read by due()
