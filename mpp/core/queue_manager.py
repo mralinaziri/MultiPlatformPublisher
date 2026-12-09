@@ -227,7 +227,8 @@ class QueueManager:
             job.status = "completed"
         elif all(s == "failed" for s in statuses):
             job.status = "failed"
-        elif all(s == "stopped" for s in statuses):
+        elif all(s in ("stopped", "expired") for s in statuses):
+            # Expired rows are retired, not failed: the job simply ended.
             job.status = "stopped"
         else:
             job.status = "partial"
@@ -297,6 +298,7 @@ class QueueManager:
                     "deliveries": int(query.count()),
                     "dry_run": True,
                 }
+            job_ids = [int(row[0]) for row in query.with_entities(Delivery.job_id).distinct()]
             moved = int(
                 query.update(
                     {
@@ -311,6 +313,10 @@ class QueueManager:
                 )
                 or 0
             )
+            # A job that just lost its last pending delivery must not stay
+            # `queued` forever; the normal state machine decides its outcome.
+            for job_id in job_ids:
+                self._finalize_job(session, job_id)
             session.commit()
         return {"cutoff": cutoff.isoformat(timespec="seconds"), "deliveries": moved, "dry_run": False}
 

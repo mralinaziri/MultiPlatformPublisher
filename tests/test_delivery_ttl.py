@@ -126,3 +126,16 @@ def test_the_limit_comes_from_config_and_the_environment(monkeypatch):
     monkeypatch.setenv("MPP_DELIVERY_TTL_HOURS", "not-a-number")
     assert delivery_ttl_hours(Config()) == 30.0
     assert delivery_ttl_hours(None) == pytest.approx(48.0)
+
+
+def test_the_job_is_finalized_after_its_last_delivery_expires(app, source_id):
+    from mpp.database import PublicationJob
+
+    enqueued = _queue(app, source_id, suffix="ttl-final")
+    _age(app, enqueued.delivery_ids, hours=72)
+    app.queue.expire_stale_deliveries(48)
+
+    with app.db.session() as session:
+        job = session.get(PublicationJob, enqueued.job_id)
+        assert job.status == "stopped"
+        assert app.queue.stats()["active_jobs"] == 0
