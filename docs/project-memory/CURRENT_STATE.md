@@ -322,3 +322,65 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 | عدد تست | pytest **958** / node **36** / ruff سبز | اجرای همین دور |
 
 ورژن ابری این دور: `45fdaadf-c1d7-4229-9a2c-1accdf94e8bc`.
+
+---
+
+## ۱۷. گزارش‌های مالک (۲۰۲۶-۱۲-۰۸، شب دوم)
+
+| پرسش | پاسخ واقعی |
+|---|---|
+| تونل قطع شد، مالک کجا می‌فهمد؟ | چت مالک (فقط `admin_ids`) با پیام «🔌 تونل قطع است»: پورت، ساعت شروع، تعداد ارسال معطل، و کار لازم (v2rayN) |
+| چند بار تکرار می‌شود؟ | حداکثر یک‌بار هر ۳۰ دقیقه + یک پیام «✅ تونل برگشت» پس از وصل شدن |
+| از کدام مسیر فرستاده می‌شود؟ | مستقیم به Bot API بدون پروکسی (چون همان تونل خراب است)؛ اگر آن هم نشد → `log.warning` و `hybrid.status()["tunnel"]` در `/status` |
+| چه چیزی «خطای تونل» حساب می‌شود؟ | `WinError 10061`، `ConnectionRefusedError`، timeout، `URLError` تو در تو، یا متن حاوی socks/proxy — نه ۴۰۱/۴۰۳/توکن اشتباه |
+| خلاصهٔ روزانه کِی می‌آید؟ | ساعت ۹ تهران (پیش‌فرض)، یک‌بار در روز؛ با `MPP_DIGEST_HOUR`/`MPP_DIGEST_TZ_MINUTES` عوض می‌شود |
+| اگر موتور خاموش بود؟ | با اولین اجرای موتور بعد از آن ساعت می‌رود (نشانه در `data/ops/daily-digest.json`) |
+| کپشن بلند؟ | `branding.fit_html` در مرز تگ/entity می‌برد و تگ باز را می‌بندد (K-085 بسته شد) |
+
+اتصال: یک خط در `_maintenance_loop` (`mpp/app.py`) → `mpp.ops.report.run_due_report`.
+
+---
+
+## ۱۸. عیب‌یابی استارت خودکار (۲۰۲۶-۱۲-۰۹) — «بعد از بوت موتور بالا نمی‌آید»
+
+بخش ۱۵ را در دو مورد اصلاح می‌کند: مسیر واقعیِ اجرا در Startup folder است، نه تسک.
+
+| پرسش | شاهد واقعی امروز |
+|---|---|
+| آخرین بوت ویندوز | `Kernel-General/12` → ۲۰۲۶-۱۲-۰۸ **۱۶:۳۰:۰۰**؛ از آن تا امروز ۰۹:۳۰ بوت دیگری نبوده |
+| تسک `MPP-Autostart` | فایل `C:\Windows\System32\Tasks\MPP-Autostart` ساخته‌شده **۲۰:۳۴** همان روز → **بعد از** آن بوت. یعنی این تسک هرگز در یک بوت واقعی اجرا نشده |
+| تریگر/پرینسیپال | `AtLogOn` + `PT1M15S`، `LogonType=Interactive`، `RunLevel=Limited`، `RestartCount=0` (بدون retry) |
+| Last Run Result | `0x0` در ۲۰:۵۶ (اجرای دستی/تست)، `NextRun` خالی |
+| Startup folder | `%APPDATA%\...\Startup\MultiPlatformPublisher.vbs` (۹۰ ثانیه صبر، بعد `mpp-autostart.ps1`) — بدون admin کار می‌کند |
+| Run key | هیچ ورودی MPP در `HKCU`/`HKLM` نیست (درست است؛ مسیر رجیستری استفاده نمی‌شود) |
+| ورود خودکار ویندوز | `AutoAdminLogon` خالی است → تا وقتی مالک وارد نشود هیچ موتوری بالا نمی‌آید |
+| کلید دیتابیس | `data/keys/master.key` با هدر DPAPI (`01 00 00 00 d0 8c 9d df …`) → تسک «بدون لاگ‌ون» نمی‌تواند قفل را باز کند |
+| ترتیب شروع در بوت ۱۶:۳۰ | لاگ‌ون ۱۶:۳۰:۱۷ → موتور ۱۶:۳۰:۵۳ → `WinError 10061` و «webhook … tunnel listener not reachable» در ۱۶:۳۰:۵۵؛ v2rayN فقط ۱۷:۰۰:۴۲ بالا آمد |
+| Windows Task Scheduler Operational log | خالی است (این لاگ به‌طور پیش‌فرض خاموش است) |
+
+### علت‌های واقعی (هر سه با شاهد)
+
+1. **زنجیرهٔ ثبت‌شده در بوت اجرا نشده است.** تسک ۴ ساعت بعد از آخرین بوت ساخته شد؛ تنها اجرای بوت (۱۶:۳۰:۵۳) از VBS قدیمی Startup بود که فقط `mpp.exe` را بالا می‌آورد و تونل را نمی‌شناخت.
+2. **موتور قبل از تونل بالا می‌آید.** در همان بوت: موتور ۱۶:۳۰:۵۳، v2rayN ۱۷:۰۰:۴۲؛ با `[proxy] required=true` همهٔ ارسال‌ها تا آن لحظه بسته بود.
+3. **watchdog موتور سالم را می‌کشت.** breadcrumb (`data/engine-alive.json`) فقط پس از یک چرخهٔ کامل نوشته می‌شد؛ `sync()` اولیه در همان thread بود و شش وب‌هوک با تایم‌اوت ۴۵ ثانیه‌ای، شروع را ۴–۵ دقیقه عقب می‌انداخت. شاهد: `watchdog.log` ری‌استارت‌های ۱۷:۵۵/۱۸:۰۴/۱۸:۱۳/۱۸:۲۳/۱۸:۳۳/۱۸:۴۹ با «no cycle breadcrumb after 516–601s» و امروز `hybrid engine stalled: no completed cycle for 110s` تا `recovered after 174s`.
+
+### تغییرهای این دور
+
+| فایل | تغییر |
+|---|---|
+| `mpp/hybrid/engine.py` | `sync()` اولیه با `_schedule_sync()` (thread جدا) جایگزین شد؛ حلقه از ثانیهٔ اول breadcrumb می‌نویسد و watchdog دیگر موتور سالم را نمی‌کشد |
+| `tests/test_hybrid_engine.py` | تست تازه: `test_a_slow_first_sync_never_blocks_the_engine_loop` |
+| `scripts/windows/mpp-autostart.ps1` | پس از شروع، تا ۹۰ ثانیه وجود پروسه را تأیید می‌کند و اگر بالا نیامد `exit 1` می‌دهد (تا retry معنا پیدا کند)؛ انتظار تونل ۱۲۰ ثانیه |
+| `scripts/windows/register-autostart-task.ps1` | تریگر `AtStartup+60s` و `AtLogOn+45s`، `RestartCount=3` هر ۲ دقیقه، cwd مطلق، `IgnoreNew`، `StartWhenAvailable` |
+
+### راستی‌آزمایی امروز (بدون reboot)
+
+| مورد | شاهد |
+|---|---|
+| استارت سرد از همان VBS که ویندوز اجرا می‌کند | PID 18480 کشته شد → `wscript` روی `Startup\MultiPlatformPublisher.vbs` → ۰۹:۱۹:۱۵ PID **23836**، لاگ `started the engine (logon autostart), pid 23836` |
+| بدون موتور دوم | اجرای دوبارهٔ تسک → `engine already running (pid 23836, heartbeat 5s) - nothing to do`؛ فقط یک پروسه |
+| ماندگاری | PID 23836 از ۰۹:۱۹ تا ۰۹:۳۰ زنده؛ `engine-alive.json` تازه (هر ~۳۵ ثانیه) |
+| مسیر زنده | `mpp.log`: `telegram bot API via proxy socks5h://127.0.0.1:10808`، polling مدیر فعال، تحویل ۳۱۵۴–۳۱۵۷ واقعاً به تلگرام رسید (`needs_manager_review / PERMISSION_UNKNOWN` — مشکل دسترسی مقصد، نه استارت) |
+| watchdog | از ۰۹:۱۹ تا ۰۹:۳۰ هیچ ری‌استارتی ثبت نکرد |
+| تست | `pytest tests/test_hybrid_engine.py` → **۱۱ passed**؛ `ruff` سبز |
+| **تست‌نشده** | بوت واقعی (reboot انجام نشد) و بیلد نصب‌شده: `mpp.exe` نصب‌شده هنوز کد قدیمی `engine.py` را دارد (T-097) |
