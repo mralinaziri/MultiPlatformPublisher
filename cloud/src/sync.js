@@ -80,6 +80,8 @@ export async function clearPending(env, key, now = nowSeconds()) {
   await run(env, "UPDATE sync_revisions SET pending=0, updated_at=? WHERE key=?", [now, key]);
 }
 
+// `sort` is left out on purpose: the engine derives it from the local row
+// order, so it is not a value the owner edits and must not block a match.
 function planLine(plan) {
   return [
     String(plan.code || ""),
@@ -88,7 +90,6 @@ function planLine(plan) {
     Number(plan.group_limit || 0),
     Number(plan.duration_days || 0),
     plan.active === false || plan.active === 0 ? 0 : 1,
-    Number(plan.sort || 0),
   ].join("|");
 }
 
