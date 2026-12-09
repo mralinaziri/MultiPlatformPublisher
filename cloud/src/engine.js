@@ -2,6 +2,13 @@
 // every job carries a unique job_id used as the idempotency key on both sides.
 
 import { all, badRequest, first, json, nowSeconds, row, run } from "./db.js";
+import {
+  clearPending,
+  paymentsMatchCloud,
+  plansMatchCloud,
+  recordEngineHash,
+  syncGate,
+} from "./sync.js";
 import { encryptToken, randomToken, verifyEngineRequest } from "./crypto.js";
 
 const JOB_STATES = new Set(["done", "failed", "unknown_result"]);
@@ -223,7 +230,18 @@ export async function sync(request, env) {
   const plans = (Array.isArray(body.plans) ? body.plans : []).filter((plan) =>
     String(plan.code || ""),
   );
-  for (const chunk of chunks(plans, 25)) {
+  const settings = {};
+  const plansGate = await syncGate(env, "plans", String(body.plans_hash || ""), now);
+  if (plansGate.pending && (await plansMatchCloud(env, plans))) {
+    // The engine already applied the panel edit; this is the confirmation.
+    await clearPending(env, "plans", now);
+    plansGate.pending = false;
+    plansGate.accept = true;
+  }
+  settings.plans = { pending: plansGate.pending, revision: plansGate.revision };
+  // A pending panel edit keeps the cloud value until the engine reports the
+  // same content back (K-074).
+  for (const chunk of plansGate.accept ? chunks(plans, 25) : []) {
     const values = chunk.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(",");
     const params = [];
     for (const plan of chunk) {
@@ -250,23 +268,37 @@ export async function sync(request, env) {
   }
 
   const payments = body.payments || {};
-  await run(
+  const paymentsGate = await syncGate(
     env,
-    `INSERT INTO payments (id, card_number, card_owner, instructions, support_url, configured, updated_at)
-     VALUES (1, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET
-       card_number=excluded.card_number, card_owner=excluded.card_owner,
-       instructions=excluded.instructions, support_url=excluded.support_url,
-       configured=excluded.configured, updated_at=excluded.updated_at`,
-    [
-      String(payments.card_number || ""),
-      String(payments.card_owner || ""),
-      String(payments.instructions || "").slice(0, 500),
-      String(payments.support_url || "").slice(0, 300),
-      payments.configured ? 1 : 0,
-      now,
-    ],
+    "payments",
+    String(body.payments_hash || ""),
+    now,
   );
+  if (paymentsGate.pending && (await paymentsMatchCloud(env, payments))) {
+    await clearPending(env, "payments", now);
+    paymentsGate.pending = false;
+    paymentsGate.accept = true;
+  }
+  settings.payments = { pending: paymentsGate.pending, revision: paymentsGate.revision };
+  if (paymentsGate.accept && Object.keys(payments).length) {
+    await run(
+      env,
+      `INSERT INTO payments (id, card_number, card_owner, instructions, support_url, configured, updated_at)
+       VALUES (1, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         card_number=excluded.card_number, card_owner=excluded.card_owner,
+         instructions=excluded.instructions, support_url=excluded.support_url,
+         configured=excluded.configured, updated_at=excluded.updated_at`,
+      [
+        String(payments.card_number || ""),
+        String(payments.card_owner || ""),
+        String(payments.instructions || "").slice(0, 500),
+        String(payments.support_url || "").slice(0, 300),
+        payments.configured ? 1 : 0,
+        now,
+      ],
+    );
+  }
 
   // The engine sends the customer mirror only when it actually changed (a
   // digest), because re-writing every row every five minutes would exhaust the
@@ -307,6 +339,15 @@ export async function sync(request, env) {
     }
   }
 
+  // Remember the content the cloud now holds, so the next sync can tell
+  // "the engine already applied the panel edit" from "the engine is behind".
+  if (plansGate.accept && body.plans_hash) {
+    await recordEngineHash(env, "plans", body.plans_hash, now);
+  }
+  if (paymentsGate.accept && body.payments_hash) {
+    await recordEngineHash(env, "payments", body.payments_hash, now);
+  }
+
   const pending = await first(
     env,
     "SELECT COUNT(*) AS n FROM jobs WHERE state IN ('queued','leased')",
@@ -319,6 +360,7 @@ export async function sync(request, env) {
     bots: answer,
     pending_jobs: pending || 0,
     engine_state: live.state,
+    settings,
     synced_at: now,
   });
 }

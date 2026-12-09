@@ -9,6 +9,7 @@
 
 import { all, nowSeconds, row, run } from "./db.js";
 import { enqueueJob, engineState } from "./engine.js";
+import { markCloudChange } from "./sync.js";
 import { sendText } from "./telegram.js";
 import {
   addCoopLink,
@@ -663,6 +664,8 @@ export async function handleAdminCallback(env, bot, callback) {
       }
       const next = Number(plan.active) ? 0 : 1;
       await run(env, "UPDATE plans SET active=? WHERE code=?", [next, plan.code]);
+      // Block the next sync from writing the old local table back (K-074).
+      await markCloudChange(env, "plans");
       const jobId = await queueCommand(env, bot, "plan_save", {
         code: plan.code,
         active: Boolean(next),
@@ -835,6 +838,7 @@ export async function handleAdminText(env, bot, message) {
          instructions=excluded.instructions, configured=1, updated_at=excluded.updated_at`,
       [card.card_number, card.card_owner, card.instructions, nowSeconds()],
     );
+    await markCloudChange(env, "payments");
     await clearState(env, userId);
     const jobId = await queueCommand(env, bot, "payments_save", card);
     await sendText(env, bot, chatId, `✅ کارت ذخیره شد.\n${appliedNote(engine, jobId)}`, {
@@ -856,6 +860,7 @@ export async function handleAdminText(env, bot, message) {
     } else {
       await run(env, "UPDATE plans SET duration_days=? WHERE code=?", [value, code]);
     }
+    await markCloudChange(env, "plans");
     await clearState(env, userId);
     const jobId = await queueCommand(env, bot, "plan_save", { code, [field]: value });
     await sendText(
