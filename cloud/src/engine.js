@@ -107,6 +107,24 @@ export async function heartbeat(request, env) {
       now,
     ],
   );
+  // A dead local tunnel is invisible from here unless the engine says so.
+  // One row per hour is enough: /status lists the newest bot_events, so the
+  // owner sees why sends stopped even when the engine could not chat.
+  if (body.tunnel_down) {
+    const seen = await first(
+      env,
+      "SELECT COUNT(*) AS n FROM bot_events WHERE kind='tunnel_down' AND at>=?",
+      [now - 3600],
+      "n",
+    );
+    if (!seen) {
+      await run(
+        env,
+        "INSERT INTO bot_events (bot_key, at, kind, detail) VALUES (?, ?, 'tunnel_down', ?)",
+        [engineId, now, String(Number(body.tunnel_port || 0) || "")],
+      );
+    }
+  }
   const pending = await first(
     env,
     "SELECT COUNT(*) AS n FROM jobs WHERE state IN ('queued','leased')",
