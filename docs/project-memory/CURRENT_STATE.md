@@ -17,7 +17,7 @@
 | سنجه | مقدار |
 |---|---|
 | فایل‌های tracked | ۴۳۴ (`git ls-files \| wc -l` → 434) |
-| Commitهای تاریخچه | ۷۷ (`git rev-list --count HEAD` روی `2a628a1` → 77) |
+| Commitهای تاریخچه | ۷۷ **۷۹** روی برنچ `feat/night-2026-12-08-b` (`2a628a1` پایه: ۷۷؛ `git rev-list --count HEAD` → 79) |
 | تست‌های collect‌شده | ۹۶۵ در درخت کاری اصلی / ۹۴۲ روی HEAD کامیت‌شده (اندازه‌گیری ۲۰۲۶-۱۲-۰۸) |
 | زبان اصلی | Python (پروژه: `mpp/`, تست: `tests/`) |
 | CI | `.github/workflows/ci.yml` (Windows: compileall + ruff + pytest) |
@@ -56,8 +56,9 @@
 
 ```text
 Branch: feat/night-2026-12-08-b — worktree جداگانه `E:/Work/tg-b-2026-12-08`
-Working tree: ۲۰ ورودی commit‌نشده در درخت کاری اصلی (مال ایجنت A: `mpp/downloader.py`، `mpp/ops/`، دو فایل تست)
-HEAD = 2a628a1  (۷۷ کامیت — اندازه‌گیری ۲۰۲۶-۱۲-۰۸)
+Working tree: ۲۴ ورودی commit‌نشده در درخت کاری اصلی (مال ایجنت A: `mpp/downloader.py`، `mpp/ops/`،
+  `scripts/extract_ffmpeg.py`، `scripts/verify_mp3.py`، دو فایل تست، و ۱۵ فایل modified)
+HEAD = 2e3a58d  (۷۹ کامیت روی این برنچ — اندازه‌گیری ۲۰۲۶-۱۲-۰۹)
 ```
 
 **تفسیر:** دو کار commit‌نشده در دو Commit جدا منتشر شد (به تصمیم مالک):
@@ -220,7 +221,7 @@ HEAD = 2a628a1  (۷۷ کامیت — اندازه‌گیری ۲۰۲۶-۱۲-۰۸)
 | پروکسی سیستم ویندوز در `urllib` | `urllib.request.getproxies()` روی این ماشین `127.0.0.1:8080` برمی‌گرداند؛ لاگ: ۷۹۷ بار `CloudClientError: /engine/sync unreachable: WinError 10061` و `hybrid engine cycle failed` | `CloudClient` با `direct_opener()` همیشه مستقیم به `workers.dev` می‌رود |
 | heartbeat و claim در یک thread | ابر در ۱۷:۲۲ می‌گفت `engine_state=offline` و `engine_age_seconds=1367`، در حالی که `mpp.exe` (PID 17024) زنده بود و لاگ تا همان لحظه می‌نوشت | thread مستقل `hybrid-heartbeat`؛ `_watchdog` با وضعیت `stalled`؛ فایل `data/engine-alive.json` |
 | جاب ادمین با `asyncio.run` | `mpp/hybrid/jobs.py` قبلاً برای هر update مدیر یک حلقهٔ asyncio تازه می‌ساخت و می‌توانست برای همیشه بلاک شود | `run_coroutine_threadsafe` روی حلقهٔ پولر با timeout ۱۲۰ ثانیه |
-| ربات روی polling محلی | لاگ ۱۶:۳۱: `could not set the webhook for bot #2 (the required local tunnel listener is not reachable); local polling keeps running` | cron ابری `ensureWebhooks` (کد آماده، deploy نشده) |
+| ربات روی polling محلی | لاگ ۱۶:۳۱: `could not set the webhook for bot #2 (the required local tunnel listener is not reachable); local polling keeps running` | cron ابری `ensureWebhooks` — منتشرشده (`"crons": ["*/5 * * * *"]` در `cloud/wrangler.jsonc`) |
 | خاموشی/ری‌استارت ویندوز | Event Log: `1074` در ۱۶:۲۲ و `6008`/`41` در ۱۲:۱۰ و ۶:۴۷ (shutdown غیرمنتظره) | watchdog هر ۵ دقیقه + Startup VBS موجود |
 
 | مورد | واقعیت |
@@ -319,7 +320,7 @@ HEAD = 2a628a1  (۷۷ کامیت — اندازه‌گیری ۲۰۲۶-۱۲-۰۸)
 | مورد | وضعیت | شاهد |
 |---|---|---|
 | escape پیام‌های HTML | از قبل درست بود؛ حالا قفل شده | `tests/test_html_escaping.py` (۳ تست) |
-| خطاهای بی‌صدا | ۵۵ بلوک حالا `log.debug(exc_info=True)` دارند | `scripts/dev/annotate_silent_excepts.py` + diff |
+| خطاهای بی‌صدا | ۹۸ مورد `log.debug(..., exc_info=True)` (۱۲۱ مورد `exc_info=True` در کل `mpp/`) | `scripts/dev/annotate_silent_excepts.py` + diff؛ سنجش ۲۰۲۶-۱۲-۰۹ |
 | تسک‌های بی‌ارجاع | `_tunnel_task` تسک را نگه می‌دارد و خطا را warning می‌کند | `mpp/admin/control_panel.py` |
 | جاب‌های `done` | cron حذف بعد از ۷ روز | تست prune در `cloud/test/worker.test.mjs` |
 | اعلان «لینک آزاد نیست» | حداکثر ۱ در ساعت با نشانهٔ `bot_events.kind='coop_empty'` | تست throttle در `cloud/test/coop.test.mjs` |
@@ -348,14 +349,15 @@ HEAD = 2a628a1  (۷۷ کامیت — اندازه‌گیری ۲۰۲۶-۱۲-۰۸)
 ## ۱۸. راستی‌آزمایی ادعاهای همین سند (ایجنت B — ۲۰۲۶-۱۲-۰۸)
 
 هر ردیف با فرمان واقعی سنجیده شد. مسیرها نسبت به ریشهٔ مخزن
-`E:/Work/فوروارد تلگرام`؛ کد commit‌شده روی `2a628a1`.
+`E:/Work/فوروارد تلگرام`؛ کد commit‌شده روی `2e3a58d` (پایهٔ `2a628a1`).
 
 | ادعای قبلی | واقعیت | شاهد (فرمان → خروجی) |
 |---|---|---|
 | ۳۴۷ فایل tracked | **۴۳۴** | `git ls-files \| wc -l` → `434` |
-| ۳۴ commit تاریخچه | **۷۷** | `git rev-list --count HEAD` → `77` (روی `2a628a1`) |
+| ۳۴ commit تاریخچه | **۷۷** روی `2a628a1`؛ **۷۹** روی برنچ این دور | `git rev-list --count HEAD` → `77` (پایه) و `79` (برنچ) |
 | ۸۴۷ / ۹۵۸ تست | **۹۶۵** در درخت کاری اصلی، **۹۴۲** روی HEAD کامیت‌شده | `pytest tests --collect-only -q -p no:cacheprovider` → مجموع ۹۶۵ و ۹۴۲ |
-| node ۳۶ تست | **۳۷** | `cd cloud && node --test` → `tests 37 / pass 37 / fail 0` |
+| node ۳۶ تست | **۳۷** | `cd cloud && node --test` → `tests 37 / pass 37 / fail 0` (`exit 0`، بازسنجی ۲۰۲۶-۱۲-۰۹) |
+| «لایهٔ Cloud منتشر نشده» | **غلط** — نسخه زنده است | `curl -o /dev/null -w '%{http_code}' …/health` → `200` (`exit 0`)؛ `git ls-files 'cloud/*'` → ۲۰ فایل |
 | «هیچ کد Cloudflare در مخزن نیست» (بخش ۶) | **غلط** — ۱۰ فایل در `cloud/src/` | `ls cloud/src` → admin.js coop.js crypto.js db.js engine.js index.js light.js presence.js telegram.js webhooks.js |
 | مهاجرت‌های ابر: `0001`..`0003` | **درست** | `ls cloud/migrations \| wc -l` → `3` |
 | `mpp/downloader.py` (بخش ۱۱) | در HEAD کامیت‌نشده؛ فقط **untracked** در درخت کاری اصلی | `test -e mpp/downloader.py` روی worktree → MISS؛ در درخت اصلی → OK |
@@ -385,6 +387,7 @@ HEAD = 2a628a1  (۷۷ کامیت — اندازه‌گیری ۲۰۲۶-۱۲-۰۸)
 | دانلودر: آپلود واقعی فایل در چت | `NEEDS_OWNER` — `mpp/downloader.py` کامیت‌نشده | یک لینک واقعی و دیدن فایل در چت |
 | پنل ابری در ربات (`adm:*`) | `NEEDS_OWNER` — ۶۰ ارجاع `adm:` در `cloud/src/admin.js` | تپ دستی مالک روی دکمه‌ها |
 | تحویل لینک همکاری به کاربر واقعی | `NEEDS_OWNER` — فقط شناسه‌های تستی سنجیده شده | دو کاربر واقعی |
+| پنل ابری `/start` و `adm:*` از D1 | `NEEDS_OWNER` — `grep -c "adm:" cloud/src/admin.js` → ۶۰ ارجاع | تپ دستی مالک روی دکمه‌ها |
 | استارت خودکار/واچ‌داگ ویندوز | شواهد اجرای ۲۰۲۶-۱۲-۰۸ در بخش ۱۵ موجود؛ **این دور اجرا نشد** | تکرار `schtasks /run /tn MPP-Watchdog` |
 | پنجرهٔ گرافیکی Studio با ظاهر تازه | `NEEDS_OWNER` — فقط رندر بدون‌نمایش | بیلد و دیدن با چشم مالک (T-070) |
 | ۲۴/۷ با کامپیوتر خاموش | `NEEDS_OWNER` — تست انتها-به-انتها انجام نشده | T-017/T-078 |

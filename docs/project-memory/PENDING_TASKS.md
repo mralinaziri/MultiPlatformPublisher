@@ -66,7 +66,7 @@
 | T-042 | افزودن مستند Cloud به README بر اساس وضعیت واقعی | ایجنت | README فقط وضعیت واقعی را بگوید | `OPEN` (وابستگی T-011 رفع شد) |
 | T-043 | اجرای MISSION 03 به‌بعد بر اساس `docs/architecture/IMPLEMENTATION_ROADMAP.md` | مالک+ایجنت | تأیید صریح مالک برای شروع M03 | `BLOCKED` (منتظر تأیید مالک) |
 | T-044 | بازنویسی/آرشیو اسناد کهنهٔ `hybrid-always-on.md`، `cloudflare-infrastructure.md`، `system-overview.md` | ایجنت | هیچ سندی «منتشر نشده» نگوید | `OPEN` |
-| T-098 | اصلاح ادعای کهنهٔ `README.md` (خط ۲۶۵: «هیچ کد Cloudflare/Worker/Heartbeat در مخزن نیست») | ایجنت مستندات | README وضعیت DEPLOYED را بگوید | `OPEN` |
+| T-098 | اصلاح ادعای کهنهٔ `README.md` (خط ۲۶۵: «هیچ کد Cloudflare/Worker/Heartbeat در مخزن نیست») | ایجنت مستندات | README وضعیت DEPLOYED را بگوید | `DONE` — جمله با `cloud/src` (۱۰ فایل)، ۳ مهاجرت و `GET /health` → `200` هم‌تراز شد؛ T-017/T-078 به‌عنوان تأییدنشده ماندند |
 
 ## ز. همکاری با ما (Cooperation)
 

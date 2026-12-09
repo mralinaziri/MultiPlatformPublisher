@@ -80,7 +80,9 @@ private-config/
 sessions/
 runtime-data/
 customer-data/
-reports/
+# Runtime reports live only in the repository root and stay untracked; the
+# night reports under docs/reports/ are documentation and are tracked.
+/reports/
 subscriptions/
 nodes/
 *.credentials
