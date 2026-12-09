@@ -16,6 +16,12 @@ HIDDEN = [
     "sqlalchemy.dialects.sqlite",
     "mpp.tunnel",
     "mpp.tunnel.probe",
+    # The owner reports (tunnel notice + daily digest) are imported lazily from
+    # the maintenance loop and the heartbeat, so analysis cannot see them.
+    "mpp.ops",
+    "mpp.ops.report",
+    "mpp.ops.daily_digest",
+    "mpp.ops.tunnel_watch",
     "mpp.platforms.telegram.user_adapter",
     # Imported lazily from the desktop pages (login flow + account group scan),
     # so PyInstaller's static analysis cannot see them.

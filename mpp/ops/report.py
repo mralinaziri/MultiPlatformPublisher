@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -58,6 +59,9 @@ class OpsReport:
         )
         self.digest = DailyDigest(app, state_path=directory / "daily-digest.json")
         self._last_error = ""
+        # A failed send must not be retried every minute: each try waits for a
+        # network timeout, so a quarter of an hour between tries is enough.
+        self._digest_attempt_at = 0.0
 
     # ------------------------------------------------------------------ sends
     def admin_ids(self) -> list[int]:
@@ -95,6 +99,43 @@ class OpsReport:
             return False
         return bool((reply or {}).get("ok"))
 
+    def _send_preferred(self, chat_id: int, text: str) -> bool:
+        """Direct first, then the normal bot transport (which uses the tunnel).
+
+        A dead tunnel blocks the direct path only when the network itself is
+        filtered; in that case the proxied bot send is the one that works, and
+        an outage notice that used it is still better than no notice at all.
+        """
+        if self._send_direct(chat_id, text):
+            self._last_error = ""
+            return True
+        bot = getattr(self.app, "admin_bot", None)
+        if bot is None:
+            return False
+        try:
+            from ..platforms.telegram_bot import TelegramBotAdapter
+
+            token = str(getattr(bot, "token", "") or "")
+            api_base = str(getattr(bot, "api_base", "") or "https://api.telegram.org")
+            if not token:
+                return False
+            adapter = TelegramBotAdapter(
+                token,
+                api_base,
+                timeout=20,
+                proxy_url=getattr(bot, "proxy_url", ""),
+                require_proxy=bool(getattr(bot, "require_proxy", False)),
+            )
+            reply = adapter._request(
+                "sendMessage",
+                {"chat_id": chat_id, "text": text[:4096], "disable_web_page_preview": True},
+            )
+        except Exception as exc:  # noqa: BLE001 - reported, never raised
+            self._last_error = str(exc)[:200]
+            log.warning("ops report: proxied send failed: %s", exc)
+            return False
+        return bool((reply or {}).get("ok"))
+
     async def notify(self, text: str | None) -> bool:
         if not text:
             return False
@@ -105,7 +146,7 @@ class OpsReport:
             return False
         sent = False
         for chat_id in ids:
-            if await asyncio.to_thread(self._send_direct, chat_id, text):
+            if await asyncio.to_thread(self._send_preferred, chat_id, text):
                 sent = True
         if not sent:
             log.warning("ops report: notice could not be delivered to the owner")
@@ -133,7 +174,8 @@ class OpsReport:
             if notice:
                 result["notice"] = "recovered" if was_down else "outage"
                 await self.notify(notice)
-            if self.digest.due():
+            if self.digest.due() and time.monotonic() - self._digest_attempt_at >= 900:
+                self._digest_attempt_at = time.monotonic()
                 text = await asyncio.to_thread(self.digest.build)
                 if await self.notify(text):
                     self.digest.mark_sent()
