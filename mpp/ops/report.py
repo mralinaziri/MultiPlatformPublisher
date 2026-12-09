@@ -122,6 +122,11 @@ class OpsReport:
 
     async def tick(self) -> dict[str, Any]:
         result: dict[str, Any] = {"notice": "", "digest": False, "error": ""}
+        # Mock mode (tests, dry runs) has no real bot to talk to and must not
+        # produce network calls or hour-long probes.
+        if getattr(self.app.config, "mock_mode", False):
+            result["skipped"] = "mock mode"
+            return result
         try:
             was_down = bool(self.watch.down_since)
             notice = self._probe()
