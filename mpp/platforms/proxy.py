@@ -68,7 +68,7 @@ def normalize_proxy_url(value: str) -> str:
         text = f"{DEFAULT_PROXY_SCHEME}://{text}"
     parsed = urllib.parse.urlparse(text)
     if not parsed.hostname:
-        raise ProxyConfigError(f"proxy URL has no host: {text!r}")
+        raise ProxyConfigError(f"proxy URL has no host: {redact_proxy_url(text)!r}")
     scheme = parsed.scheme.lower()
     if scheme not in SOCKS_SCHEMES | HTTP_SCHEMES:
         raise ProxyConfigError(
@@ -135,9 +135,9 @@ class Socks5Proxy:
         parsed = urllib.parse.urlparse(normalize_proxy_url(proxy_url))
         scheme = parsed.scheme.lower()
         if scheme not in SOCKS_SCHEMES:
-            raise ProxyConfigError(f"not a SOCKS5 proxy URL: {proxy_url!r}")
+            raise ProxyConfigError(f"not a SOCKS5 proxy URL: {redact_proxy_url(proxy_url)!r}")
         if not parsed.hostname:
-            raise ProxyConfigError(f"proxy URL has no host: {proxy_url!r}")
+            raise ProxyConfigError(f"proxy URL has no host: {redact_proxy_url(proxy_url)!r}")
         return cls(
             host=parsed.hostname,
             port=parsed.port or 1080,

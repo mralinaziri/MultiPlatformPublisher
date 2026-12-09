@@ -117,6 +117,15 @@ def test_redact_proxy_url_hides_credentials():
     assert redact_proxy_url("socks5://user:pass@10.0.0.2:1080") == "socks5://***@10.0.0.2:1080"
 
 
+def test_proxy_errors_never_echo_the_stored_password():
+    with pytest.raises(ProxyConfigError) as wrong_scheme:
+        Socks5Proxy.from_url("http://user:topsecret@10.0.0.2:1080")
+    assert "topsecret" not in str(wrong_scheme.value)
+    with pytest.raises(ProxyConfigError) as no_host:
+        normalize_proxy_url("socks5://user:topsecret@")
+    assert "topsecret" not in str(no_host.value)
+
+
 def test_socks5_proxy_parsing():
     proxy = Socks5Proxy.from_url("socks5h://user:p%40ss@10.0.0.2:1081")
     assert (proxy.host, proxy.port) == ("10.0.0.2", 1081)
