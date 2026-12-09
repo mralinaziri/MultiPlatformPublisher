@@ -288,6 +288,26 @@ class CloudConfig:
 
 
 @dataclass(frozen=True)
+class DownloaderConfig:
+    """Manager-bot link downloader (`/dl`, `/mp3`, any link sent to the bot).
+
+    Off only when the owner turns it off; the size ceiling is Telegram's Bot
+    API upload limit, and the files live under ``data/`` like every other
+    artefact of the engine.
+    """
+
+    enabled: bool = True
+    # Bot API refuses a bot upload above 50 MB, so the ceiling cannot be higher.
+    max_mb: int = 50
+    directory: str = "data/media/downloads"
+    timeout_seconds: float = 60.0
+    # MP3 conversion needs ffmpeg on PATH; without it the track stays m4a.
+    audio_format: str = "mp3"
+    # Downloaded files are pruned after this many hours.
+    keep_hours: float = 12.0
+
+
+@dataclass(frozen=True)
 class AppConfig:
     root: Path
     data_dir: Path
@@ -310,6 +330,7 @@ class AppConfig:
     maintenance: MaintenanceConfig = field(default_factory=MaintenanceConfig)
     canary: CanaryConfig = field(default_factory=CanaryConfig)
     cloud: CloudConfig = field(default_factory=CloudConfig)
+    downloader: DownloaderConfig = field(default_factory=DownloaderConfig)
 
 
 def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
@@ -353,6 +374,7 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
     maint = _section(data, "maintenance")
     canary = _section(data, "canary")
     cloud = _section(data, "cloud")
+    dl = _section(data, "downloader")
 
     proxy = ProxyConfig(
         enabled=_as_bool(px.get("enabled"), False),
@@ -547,6 +569,16 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
             ),
             request_timeout=max(3.0, _as_float(cloud.get("request_timeout"), 15.0)),
             webhook_managed=_as_bool(cloud.get("webhook_managed"), True),
+        ),
+        downloader=DownloaderConfig(
+            enabled=_as_bool(dl.get("enabled"), True),
+            max_mb=max(1, min(50, _as_int(dl.get("max_mb"), 50))),
+            directory=str(
+                dl.get("directory", "data/media/downloads") or "data/media/downloads"
+            ),
+            timeout_seconds=max(5.0, _as_float(dl.get("timeout_seconds"), 60.0)),
+            audio_format=str(dl.get("audio_format", "mp3") or "mp3").strip().lower(),
+            keep_hours=max(1.0, _as_float(dl.get("keep_hours"), 12.0)),
         ),
     )
 

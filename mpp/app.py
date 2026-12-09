@@ -200,6 +200,14 @@ class App:
 
         self.storage = MediaStorage(config.data_dir / "media")
         self.temp = TempManager(config.data_dir / "media" / "temp")
+        # Link downloader: `/dl`, `/mp3`, or any link the owner sends to the
+        # manager bot. It owns no table and never touches the queue, so a
+        # failed download only answers the chat.
+        from .downloader import MediaDownloader
+
+        self.downloader = MediaDownloader(
+            config.root, config.downloader, proxy=config.telegram.proxy_url
+        )
         self.adapters = build_adapters(config, self.crypto, self.db, bot_token=bot_token)
         # Uniform publication engines (Telegram / Instagram / Rubika). The
         # contract is platform-neutral, so a future platform is a registry

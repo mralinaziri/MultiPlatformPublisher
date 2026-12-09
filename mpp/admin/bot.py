@@ -201,6 +201,8 @@ class AdminBot:
         ("destinations", "مقصدها"),
         ("routes", "مسیرهای انتشار ترکیبی"),
         ("hub", "مرکز برند شخصی و سفارش‌ها"),
+        ("dl", "دانلود لینک و ارسال فایل (اینستاگرام، یوتیوب، هر لینک)"),
+        ("mp3", "دانلود فقط صدای/آهنگ یک لینک"),
         ("accounts", "حساب‌ها"),
         ("backup", "بکاپ رمزنگاری‌شده"),
         ("pause", "توقف سراسری"),
@@ -226,6 +228,9 @@ class AdminBot:
         self.panel_url = (panel_url or "").strip()
         # Last menu message per chat, so a fresh menu replaces the old one.
         self._menu_messages: dict[Any, int] = {}
+        # Test seam for the link downloader: when set, it answers a link
+        # message instead of the real download (never set in production).
+        self._direct_download_sender: Any = None
         self._stop = asyncio.Event()
         # Same proxy transport as the publisher adapter (empty = unchanged).
         # require_proxy means the menu never bypasses a required tunnel.
@@ -336,6 +341,44 @@ class AdminBot:
             result = await asyncio.to_thread(self._call, "sendPhoto", payload)
         except Exception as exc:  # noqa: BLE001 - caller falls back to text
             log.warning("admin bot sendPhoto failed: %s", exc)
+            return None
+        try:
+            return int((result or {}).get("result", {}).get("message_id") or 0) or None
+        except (TypeError, ValueError):
+            return None
+
+    async def send_media(self, chat_id: int | str, path: Any, *,
+                         kind: str = "document", caption: str = "") -> int | None:
+        """Upload one local file to the chat (multipart, no re-encoding).
+
+        Used by the link downloader: the file goes out as a video, an audio
+        track, a photo or a document, whichever the extension says.
+        """
+        from pathlib import Path as _Path
+        import mimetypes
+
+        from ..downloader import telegram_method
+
+        transport = self._branding_transport()
+        if transport is None:
+            return None
+        target = _Path(str(path))
+        try:
+            content = target.read_bytes()
+        except OSError as exc:
+            log.warning("downloaded file is unreadable: %s", exc)
+            return None
+        method, field = telegram_method(kind)
+        mime = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        fields: dict[str, Any] = {"chat_id": chat_id}
+        if caption:
+            fields["caption"] = caption[:1024]
+        try:
+            result = await asyncio.to_thread(
+                transport, method, fields, [(field, target.name, content, mime)],
+            )
+        except Exception as exc:  # noqa: BLE001 - the chat still gets an answer
+            log.warning("admin bot %s failed: %s", method, exc)
             return None
         try:
             return int((result or {}).get("result", {}).get("message_id") or 0) or None
@@ -1235,9 +1278,19 @@ class AdminBot:
             await self._decide(chat_id, argument, approve=True)
         elif command == "/reject":
             await self._decide(chat_id, argument, approve=False)
+        elif command in {"/dl", "/download", "/mp3"}:
+            if not await self._maybe_download(
+                chat_id, argument or text, audio_only=command == "/mp3"
+            ):
+                await self.send(
+                    chat_id,
+                    "یک لینک بفرست؛ مثال:\n/dl https://www.instagram.com/reel/xxxx\n"
+                    "/mp3 https://www.youtube.com/watch?v=xxxx",
+                )
         elif text.startswith("/"):
             await self._send_menu(chat_id, "دستور ناشناخته. /help را ببینید.")
-        else:
+        elif not await self._maybe_download(chat_id, text):
+            # No link in the message: the previous behaviour is unchanged.
             await self.control_panel.admin_home(chat_id)
 
     @staticmethod
@@ -1259,6 +1312,46 @@ class AdminBot:
                 str(document.get("file_unique_id") or ""),
             )
         return "", ""
+
+    async def _maybe_download(self, chat_id: int | str, text: str, *,
+                              audio_only: bool = False) -> bool:
+        """Download a link the owner sent and reply with the file.
+
+        Returns ``False`` when the message holds no link (or the downloader is
+        off), so every existing text route keeps its previous behaviour.
+        """
+        from ..downloader import DownloadError, first_url, wants_audio
+
+        downloader = getattr(self.app, "downloader", None)
+        if downloader is None or not bool(getattr(downloader.config, "enabled", False)):
+            return False
+        url = first_url(text)
+        if not url:
+            return False
+        if self._direct_download_sender is not None:
+            # Tests inject the sender: no network and no upload in a unit run.
+            await self._direct_download_sender(chat_id, url, audio_only)
+            return True
+        await self.send(chat_id, "⏳ در حال دانلود…")
+        try:
+            item = await downloader.fetch(
+                url, audio_only=bool(audio_only or wants_audio(text))
+            )
+        except DownloadError as exc:
+            await self.send(chat_id, f"⛔️ دانلود نشد: {redact_text(str(exc))}")
+            return True
+        except Exception as exc:  # noqa: BLE001 - a bad link must not stop the bot
+            log.warning("link download failed: %s", exc)
+            await self.send(chat_id, f"⛔️ دانلود نشد: {redact_text(str(exc))}")
+            return True
+        caption = f"{item.title}\n{item.size_label}" if item.title else item.size_label
+        if await self.send_media(chat_id, item.path, kind=item.kind, caption=caption) is None:
+            await self.send(
+                chat_id,
+                "فایل دانلود شد ولی تلگرام آن را نپذیرفت (سقف آپلود ربات ۵۰MB است).\n"
+                f"مسیر فایل: {item.path}",
+            )
+        return True
 
     async def _send_gaps(self, chat_id: int | str) -> None:
         gaps = self.app.open_gaps(limit=15)
@@ -1649,6 +1742,9 @@ class AdminBot:
             "/setup — آماده‌سازی اولین اجرای واقعی\n"
             "/dryrun — پیش‌نمایش ارسال‌های در انتظار\n"
             "/hub — مدیریت مرکز برند (رزومه، محصولات، سفارش‌ها)\n"
+            "/dl <لینک> — دانلود و ارسال فایل هر لینک (اینستاگرام، یوتیوب، تیک‌تاک، فایل مستقیم)\n"
+            "/mp3 <لینک> — فقط آهنگ/صدای همان لینک\n"
+            "یا هر لینکی را بدون دستور بفرست؛ خودش دانلود و ارسال می‌شود.\n"
             "/arm و /disarm — تأیید/لغو شروع فوروارد واقعی\n"
             "/approve <id> — تأیید و بازگشت به صف\n"
             "/reject <id> — رد و توقف\n"

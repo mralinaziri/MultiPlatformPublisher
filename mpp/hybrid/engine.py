@@ -161,12 +161,13 @@ class HybridEngine:
     # --------------------------------------------------------------------- loop
 
     def _run(self) -> None:
-        # A sync before the first cycle is what switches the bots to webhook
-        # mode; without it the local poller would keep stealing updates.
-        try:
-            self.service.sync()
-        except Exception:  # noqa: BLE001 - retried on the next cycle
-            log.warning("initial cloud sync failed", exc_info=True)
+        # The first sync switches the bots to webhook mode. Start it at once but
+        # do not wait for it here: with a slow cloud the six webhook calls can
+        # time out for minutes, and an engine that has not reached its first
+        # loop turn writes no ``engine-alive.json``. The Windows watchdog reads
+        # that breadcrumb and killed a healthy engine again and again after the
+        # boot (log: "no cycle breadcrumb after 516s").
+        self._schedule_sync()
         while not self._stop.is_set():
             busy = False
             try:
