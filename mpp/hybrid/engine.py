@@ -170,8 +170,7 @@ class HybridEngine:
         while not self._stop.is_set():
             busy = False
             try:
-                now = time.monotonic()
-                if now - self.service.last_sync_at > self.cfg.sync_interval_seconds:
+                if time.time() - self.service.last_sync_at > self.cfg.sync_interval_seconds:
                     self._schedule_sync()
                 busy = self._drain()
             except Exception:  # noqa: BLE001 - the loop must survive one bad cycle
