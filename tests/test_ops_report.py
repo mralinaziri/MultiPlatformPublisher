@@ -103,3 +103,17 @@ def test_digest_waits_for_its_hour():
     )
     early = datetime(2026, 12, 9, 3, 0, tzinfo=timezone.utc)  # 06:30 Tehran
     assert app_digest.due(early) is False
+
+
+def test_status_shows_the_tunnel_state(app):
+    from mpp.ops.report import _REPORTS, ops_report, tunnel_line
+
+    _REPORTS.pop(id(app), None)
+    report = ops_report(app)
+    report.watch.port = 10808
+    report.watch.record_failure(ConnectionRefusedError(10061, "refused"))
+    down = tunnel_line(app)
+    assert "قطع" in down and "10808" in down
+
+    report.watch.record_success()
+    assert "سالم" in tunnel_line(app)

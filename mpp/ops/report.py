@@ -203,3 +203,17 @@ def tunnel_snapshot(app) -> dict[str, Any]:
     """Tunnel state for ``/status``; empty when no report ran yet."""
     entry = _REPORTS.get(id(app))
     return entry.watch.snapshot() if entry is not None else {}
+
+
+def tunnel_line(app) -> str:
+    """One Persian line for ``/status``: healthy, down, or not yet checked."""
+    state = tunnel_snapshot(app)
+    if not state:
+        return "نامعلوم (هنوز بررسی نشده)"
+    port = state.get("port") or ""
+    if state.get("down"):
+        return (
+            f"🔴 قطع از {state.get('down_since') or '—'} "
+            f"(پورت {port}، {state.get('waiting', 0)} ارسال معطل)"
+        )
+    return f"🟢 سالم (پورت {port})"

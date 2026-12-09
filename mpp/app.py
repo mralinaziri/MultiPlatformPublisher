@@ -30,6 +30,7 @@ from .collectors import (
 )
 from .collectors.telegram_updates import BotUpdatePoller
 from .config import AppConfig, ensure_dirs
+from .ops.report import tunnel_line
 from .contacts import ContactManager
 from .core import (
     CapacityReport,
@@ -1750,6 +1751,7 @@ class App:
             f"منتظر بررسی: {queue['needs_manager_review']} | نامشخص: {queue['unknown_result']}",
             f"نرخ انتشار: {lag['rate_per_min']}/دقیقه | تخمین تخلیه: {lag['eta_seconds'] or '—'} ثانیه",
             f"کلید رمزنگاری: {stats['key_source']}",
+            f"تونل: {tunnel_line(self)}",
             (
                 "ربات مدیر: فعال | "
                 f"آپدیت‌های دریافتی: {stats.get('bot', {}).get('collector', {}).get('updates', {})}"
