@@ -40,7 +40,8 @@ def _prepare_config(path: Path | None) -> AppConfig:
                 'window_start = "10:00"\nwindow_end = "22:00"\n',
                 encoding="utf-8",
             )
-        print(f"created config: {target}")
+        # stderr: `--json` commands must keep stdout parseable.
+        print(f"created config: {target}", file=sys.stderr)
     return load_config(target)
 
 
