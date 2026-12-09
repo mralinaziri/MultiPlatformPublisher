@@ -42,6 +42,42 @@ BRAND_AVATAR_DIR = "branding/avatars"
 # one, so the editor refuses more instead of silently cutting the text.
 CAPTION_LIMIT = 1024
 
+_TAG = re.compile(r"</?([a-zA-Z][a-zA-Z0-9-]*)(?:\s[^<>]*)?>")
+_VOID_TAGS = {"br", "hr", "wbr"}
+
+
+def fit_html(text: str, limit: int = CAPTION_LIMIT) -> str:
+    """Cut HTML to ``limit`` characters without splitting a tag or entity.
+
+    A caption cut in the middle of ``<a href="...">`` (or ``&amp;``) makes
+    Telegram reject the whole message, so the cut happens at the last tag or
+    entity boundary and every tag still open at that point is closed.
+    """
+    value = str(text or "")
+    if len(value) <= limit:
+        return value
+    budget = max(0, limit - 1)  # room for the ellipsis
+    cut = value[:budget]
+    # Never end inside a tag or an entity.
+    open_angle = cut.rfind("<")
+    if open_angle > cut.rfind(">"):
+        cut = cut[:open_angle]
+    amp = cut.rfind("&")
+    if amp != -1 and ";" not in cut[amp:] and " " not in cut[amp:]:
+        cut = cut[:amp]
+    # Close whatever is still open, innermost first.
+    stack: list[str] = []
+    for match in _TAG.finditer(cut):
+        name = match.group(1).lower()
+        if match.group(0).startswith("</"):
+            if name in stack:
+                while stack and stack.pop() != name:
+                    pass
+        elif name not in _VOID_TAGS:
+            stack.append(name)
+    closers = "".join(f"</{name}>" for name in reversed(stack))
+    return f"{cut.rstrip()}…{closers}"
+
 # ---------------------------------------------------------------- bot profile
 # A sub-bot is our face, so its BotFather profile (name, bio, about and picture)
 # is overwritten with the official brand when it is connected. The owner can put
@@ -251,7 +287,7 @@ def _send_photo(
     """One sendPhoto; ``None`` when it did not succeed (never raises)."""
     fields: dict[str, Any] = {
         "chat_id": chat_id,
-        "caption": str(text or "")[:CAPTION_LIMIT],
+        "caption": fit_html(str(text or ""), CAPTION_LIMIT),
         "parse_mode": "HTML",
     }
     if file_id:
