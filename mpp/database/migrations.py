@@ -12,7 +12,7 @@ from .models import Base
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 30
+SCHEMA_VERSION = 31
 SCHEMA_NAME = "initial"
 
 
@@ -210,7 +210,29 @@ MIGRATIONS: list[tuple[int, str, callable]] = [
         "processed_cloud_jobs",
         lambda conn: _processed_cloud_jobs(conn),
     ),
+    (
+        31,
+        "destination_permission_guard",
+        lambda conn: _destination_permission_guard(conn),
+    ),
 ]
+
+
+def _destination_permission_guard(conn) -> None:
+    """v31: count consecutive permission failures on a destination.
+
+    A group that answers PERMISSION_DENIED / chat-not-found every time must not
+    be tried again for every new post. Additive only: old rows start at 0 and
+    keep sending exactly as before.
+    """
+    _add_columns(
+        conn,
+        "destinations",
+        (
+            ("consecutive_failures", "consecutive_failures INTEGER DEFAULT 0"),
+            ("blocked_at", "blocked_at DATETIME"),
+        ),
+    )
 
 
 def _processed_cloud_jobs(conn) -> None:

@@ -1941,6 +1941,31 @@ def cmd_stop_stale(args, config: AppConfig) -> int:
     return 0
 
 
+def cmd_unblock_destinations(args, config: AppConfig) -> int:
+    """Return retired groups to the send cycle after a manual fix."""
+    from .core.destination_guard import retired_destinations, unblock_destinations
+
+    app = App(config)
+    try:
+        ids = tuple(int(value) for value in (getattr(args, "destination", None) or []))
+        if getattr(args, "list", False):
+            report = {
+                "dry_run": True,
+                "candidates": None,
+                "retired": retired_destinations(app.db, ids),
+            }
+        else:
+            report = unblock_destinations(
+                app.db, ids, dry_run=not bool(getattr(args, "apply", False))
+            )
+    finally:
+        app.close()
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if report.get("dry_run") and not getattr(args, "list", False):
+        print("dry run: nothing changed. Re-run with --apply to unblock.")
+    return 0
+
+
 def cmd_recheck_review(args, config: AppConfig) -> int:
     """Re-ask the platform for parked membership/permission deliveries."""
     app = App(config)
@@ -2918,6 +2943,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stale.add_argument("--apply", action="store_true", help="apply the stop (default: dry run)")
     stale.set_defaults(func=cmd_stop_stale)
+
+    unblock = sub.add_parser(
+        "unblock-destinations",
+        help="re-enable groups the permission guard retired (dry-run by default)",
+    )
+    unblock.add_argument(
+        "--destination", type=int, action="append", default=[],
+        help="only these destination ids (repeatable)",
+    )
+    unblock.add_argument("--list", action="store_true", help="only show the retired groups")
+    unblock.add_argument("--apply", action="store_true", help="actually re-enable them")
+    unblock.set_defaults(func=cmd_unblock_destinations)
 
     recheck = sub.add_parser(
         "recheck-review",

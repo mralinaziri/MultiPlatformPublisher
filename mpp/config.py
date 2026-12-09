@@ -249,6 +249,10 @@ class MaintenanceConfig:
     recheck_limit: int = 200
     recheck_max_age_hours: float = 24.0
     recheck_retry_cap: int = 3
+    # How many permission failures in a row retire a destination from the send
+    # cycle (0 disables the guard). A manual `unblock-destinations` brings it
+    # back.
+    destination_fail_limit: int = 5
 
 
 @dataclass(frozen=True)
@@ -517,6 +521,9 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
                 1.0, _as_float(maint.get("recheck_max_age_hours"), 24.0)
             ),
             recheck_retry_cap=max(1, _as_int(maint.get("recheck_retry_cap"), 3)),
+            destination_fail_limit=max(
+                0, _as_int(maint.get("destination_fail_limit"), 5)
+            ),
         ),
         canary=CanaryConfig(
             enabled=_as_bool(canary.get("enabled"), False),

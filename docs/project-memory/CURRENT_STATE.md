@@ -10,6 +10,8 @@
 > این سند **حافظهٔ اصلی ایجنت** است. اگر با کد ناسازگار بود، کد مرجع است و این سند
 > باید اصلاح شود (AGENTS.md بند ۱ گام ۶).
 
+> **۲۰۲۶-۱۲-۰۹:** صف کهنه با TTL ۴۸h (`[scheduler] delivery_ttl_hours`) تمیز شد (۱۸۲۳ تحویل `expired`، صفر `pending` بالای ۴۸h) و محافظ مقصد (`[maintenance] destination_fail_limit = 5`) اضافه شد: گروهی که پشت سر هم `PERMISSION_DENIED` بگیرد از چرخهٔ ارسال کنار می‌رود و با `mpp unblock-destinations --apply` برمی‌گردد. تست: ۹۸۶ passed.
+
 ---
 
 ## ۱. تصویر کلی مخزن

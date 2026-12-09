@@ -300,6 +300,12 @@ class GroupHealthService:
                 or 0
             )
             blocked_destinations = 0
+            permission_retired = (
+                session.query(func.count(Destination.id))
+                .filter(Destination.blocked_at.is_not(None))
+                .scalar()
+                or 0
+            )
             customer_rows = (
                 session.query(Destination.enabled, Customer)
                 .join(Customer, Destination.customer_id == Customer.id)
@@ -341,6 +347,9 @@ class GroupHealthService:
             "permanent_errors": permanent,
             "ambiguous_errors": ambiguous,
             "blocked_destinations": blocked_destinations,
+            # Groups the permission guard retired (PERMISSION_DENIED /
+            # chat-not-found in a row). Kept apart from credit blocks.
+            "permission_retired_destinations": int(permission_retired),
         }
 
     # ----------------------------------------------------------------- errors

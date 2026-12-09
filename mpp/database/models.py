@@ -392,6 +392,11 @@ class Destination(Base):
     # A group offered to HELP-2026 volunteers (add the owner's bots to it).
     # Off by default: only groups the owner explicitly imports are handed out.
     helper_pool: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    # Permission guard: how many times the last deliveries failed with a
+    # membership/permission error. At the configured limit the row leaves the
+    # send cycle (`enabled=False`) until a manager runs `unblock-destinations`.
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+    blocked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Optional owner assignment: which customer pays for this group's forwards.
     customer_id: Mapped[int | None] = mapped_column(
         ForeignKey("customers.id"), nullable=True, index=True

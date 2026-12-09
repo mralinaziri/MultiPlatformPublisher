@@ -7,6 +7,27 @@
 
 ## [Unreleased] — ۲۰۲۶-۱۲-۰۹
 
+### Added — ریشهٔ پر شدن صف: مقصد مرده بعد از ۵ خطای دسترسی از چرخهٔ ارسال کنار می‌رود
+
+- **چرا:** همهٔ ۱۸۲۲ خطای ۷ روز گذشته `PERMISSION_DENIED` بود و ۸۸۱ مورد
+  `PERMISSION_UNKNOWN`؛ هیچ‌کدام از ۱۴۲ مقصد حتی یک ارسال موفق نداشت و هر پست جدید
+  دوباره به همهٔ ۱۱۷ مقصد فن‌اوت می‌شد و همان خطا را تکرار می‌کرد. TTL جلوی صف
+  را گرفت، اما منبعش این بود.
+- **کد:** `Destination.consecutive_failures` + `blocked_at` (مهاجرت v31، فقط
+  `ALTER TABLE ADD COLUMN`)، `[maintenance] destination_fail_limit = 5`؛
+  `DeliveryManager.note_destination_outcome()` خطاهای عضویت/دسترسی را می‌شمارد،
+  در سقف گروه را `enabled=False` می‌کند و `AuditLog` با اکشن
+  `destination_blocked` می‌نویسد. ارسال موفق شمارنده را صفر می‌کند. خطاهای موقت
+  (`FLOOD_WAIT`, شبکه) هرگز گروه را کنار نمی‌گذارند و ردیفی حذف نمی‌شود.
+- **بازگشت دستی:** `mpp unblock-destinations [--list] [--destination ID] [--apply]`
+  (پیش‌فرض dry-run) + اکشن `destination_unblocked`.
+- **آمار جدا:** `monitoring_summary()["permission_retired_destinations"]`، مستقل از
+  `blocked_destinations` (توقف اعتباری مشتری).
+- **تست:** `tests/test_destination_guard.py` ۷ passed (۴ خطا بدون کنارگذاری، ۵ خطا
+  = کنارگذاری + ممیزی، `CHAT_NOT_FOUND` هم می‌شمارد، موفقیت شمارنده را صفر می‌کند،
+  `FLOOD_WAIT` هرگز کنار نمی‌گذارد، dry-run تغییری نمی‌دهد، تحویل‌های `pending`
+  حذف نمی‌شوند)؛ کل مجموعه **۹۸۶ passed**؛ `ruff` سبز.
+
 ### Fixed — استارت خودکار ویندوز: موتور سالم کشته می‌شد و زنجیرهٔ بوت آزمایش نشده بود
 
 - **چرا:** مالک گفت بعد از بوت موتور بالا نمی‌آید. شاهدها: تسک `MPP-Autostart`

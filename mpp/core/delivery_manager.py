@@ -18,9 +18,11 @@ from ..customers.gate import (
 )
 from ..database.clock import utcnow
 from ..database.models import (
+    AuditLog,
     Customer,
     Delivery,
     DeliveryAttempt,
+    Destination,
     FormatterRule,
     PublicationJob,
 )
@@ -32,6 +34,25 @@ from .platforms_result import PublishResult
 from .queue_manager import ClaimedDelivery, QueueManager
 
 log = logging.getLogger(__name__)
+
+# Answers that mean "this chat will not take our post, no matter how often we
+# try". A destination that gives one of these in a row loses its place in the
+# send cycle instead of being tried again for every new post.
+PERMISSION_GUARD_CODES: frozenset[str] = frozenset(
+    {
+        "PERMISSION_DENIED",
+        "BOT_NOT_MEMBER",
+        "BOT_REMOVED",
+        "BOT_BLOCKED",
+        "BOT_NOT_ADMIN",
+        "CHAT_WRITE_FORBIDDEN",
+        "CHAT_NOT_FOUND",
+        "DESTINATION_NOT_FOUND",
+        "DESTINATION_INVALID",
+        "CHANNEL_INVALID",
+        "PEER_ID_INVALID",
+    }
+)
 
 ALLOWED_TRANSITIONS: dict[str, set[str]] = {
     "pending": {"publishing", "stopped", "expired"},
@@ -812,6 +833,66 @@ class DeliveryManager:
             )
             session.commit()
 
+    def note_destination_outcome(self, destination_id: int, status: str,
+                                error_code: str | None = None,
+                                error_text: str | None = None) -> bool:
+        """Count permission failures; retire the destination at the limit.
+
+        A success clears the counter. A permanent membership/permission answer
+        increments it, and at ``[maintenance] destination_fail_limit`` (5 by
+        default) the row is disabled with an audit entry, so the next post does
+        not fan out to it. Nothing is deleted: the deliveries already queued
+        for it stay put and expire through the normal TTL sweep. A manager
+        brings the group back with ``mpp unblock-destinations --apply``.
+        """
+        limit = 5
+        if self.config is not None:
+            limit = int(getattr(self.config.maintenance, "destination_fail_limit", 5) or 0)
+        code = (error_code or "").upper()
+        with self.db.session() as session:
+            destination = session.get(Destination, destination_id)
+            if destination is None:
+                return False
+            if status == "published":
+                if destination.consecutive_failures or destination.blocked_at:
+                    destination.consecutive_failures = 0
+                    destination.blocked_at = None
+                    destination.last_checked_at = utcnow()
+                    session.commit()
+                return False
+            if code not in PERMISSION_GUARD_CODES:
+                return False
+            failures = int(destination.consecutive_failures or 0) + 1
+            destination.consecutive_failures = failures
+            destination.last_error_code = code
+            destination.last_error_message = error_text or code
+            destination.last_checked_at = utcnow()
+            blocked = False
+            if limit > 0 and failures >= limit and destination.enabled:
+                destination.enabled = False
+                destination.blocked_at = utcnow()
+                blocked = True
+                session.add(
+                    AuditLog(
+                        actor="engine",
+                        action="destination_blocked",
+                        target_type="destination",
+                        target_id=str(destination.id),
+                        detail_json=json.dumps(
+                            {"error_code": code, "failures": failures, "limit": limit},
+                            ensure_ascii=False,
+                        ),
+                    )
+                )
+            session.commit()
+        if blocked:
+            log.warning(
+                "destination %s retired after %d permission failures (%s); "
+                "run `mpp unblock-destinations --apply` after fixing it",
+                destination_id, failures, code,
+            )
+        return blocked
+
     def _finish(self, claimed: ClaimedDelivery, status: str, error_code: str | None = None,
                 error_text: str | None = None, remote_id: str | None = None,
                 error_class: ErrorClass | None = None) -> str:
@@ -836,6 +917,12 @@ class DeliveryManager:
             except Exception:
                 log.exception("route status update failed for delivery %s",
                               claimed.delivery_id)
+        try:
+            self.note_destination_outcome(
+                claimed.destination_id, status, error_code, error_text
+            )
+        except Exception:
+            log.exception("destination guard failed for delivery %s", claimed.delivery_id)
         if status == "published" and self.on_published is not None:
             try:
                 self.on_published(claimed)
