@@ -33,6 +33,7 @@ from .admin.bot import (
     helper_tasks_view,
     helper_waiting_text,
 )
+from .cooperation import router as coop_router
 from .cooperation import texts as coop_texts
 from .customers.payments import ReceiptPending
 from .customers.plans import duration_label, plan_emoji
@@ -1617,7 +1618,7 @@ def handle_update(
             send(chat_id, button["response"])
 
     def cooperation_callback(data: str, callback: dict[str, Any]) -> None:
-        """The cooperation module inside a sub-bot (same service, same rules)."""
+        """The cooperation module inside a sub-bot (same router, same rules)."""
         service = getattr(app, "cooperation", None) if app is not None else None
         user = callback.get("from") or {}
         user_id = str(user.get("id") or "")
@@ -1625,59 +1626,21 @@ def handle_update(
         if service is None or chat_id is None or not user_id.isdigit():
             send(chat_id, "برای ثبت همکاری دوباره /start را بزن.")
             return
-        if data == "co:menu":
-            text, markup = coop_texts.welcome_view()
-            send(chat_id, text, markup)
-            return
-        if data == "co:guide":
-            text, markup = coop_texts.guide_view()
-            send(chat_id, text, markup)
-            return
-        if data == "co:contact":
-            text, markup = coop_texts.contact_view()
-            send(chat_id, text, markup)
-            return
-        if data == "co:history":
-            rows = service.helper_history(user_id)
-            text, markup = coop_texts.history_view(rows)
-            send(chat_id, text, markup)
-            return
-        if data.startswith("co:ok:"):
-            try:
-                outcome = service.submit_done(
-                    user_id, int(data.rsplit(":", 1)[-1]),
-                    verifier=getattr(app, "cooperation_verifier", None),
-                )
-            except (TypeError, ValueError) as exc:
-                send(chat_id, f"ثبت نشد: {exc}")
-                return
-            text, markup = coop_texts.result_view(outcome)
-            send(chat_id, text, markup)
-            return
-        full_name = " ".join(
-            part for part in (user.get("first_name"), user.get("last_name")) if part
-        ).strip()
         try:
-            outcome = service.request_task(
-                user_id, next_task=data == "co:next",
-                username=str(user.get("username") or ""),
-                full_name=full_name, actor="helper",
-            )
-        except (TypeError, ValueError) as exc:
-            send(chat_id, f"ثبت نشد: {exc}")
+            outcome = coop_router.handle(service, user=user, data=data)
+        except Exception:  # noqa: BLE001 - one bad tap must not kill the bot
+            log.exception("cooperation callback failed")
+            send(chat_id, "⚙️ پردازش این درخواست ممکن نشد؛ دوباره تلاش کن.")
             return
-        state = str(outcome.get("state") or "")
-        if state == "task":
-            text, markup = coop_texts.task_view(outcome["task"])
-        elif state == "open":
-            text, markup = coop_texts.waiting_view(outcome["task"])
-        elif state == "cooldown":
-            text, markup = coop_texts.cooldown_view(int(outcome.get("seconds") or 3))
-        elif state == "no_bots":
-            text, markup = coop_texts.no_bots_view()
-        else:
-            text, markup = coop_texts.no_task_view(service.stats())
-        send(chat_id, text, markup)
+        kind = str(outcome.get("kind") or "")
+        if kind == "back":
+            text, markup = menu_view("main")
+            send(chat_id, text, markup)
+            return
+        if kind == "alert":
+            send(chat_id, str(outcome.get("alert") or ""))
+            return
+        send(chat_id, str(outcome.get("text") or ""), outcome.get("markup"))
 
     def helper_callback(data: str, callback: dict[str, Any]) -> None:
         """The same HELP-2026 volunteer flow as the owner's manager bot."""

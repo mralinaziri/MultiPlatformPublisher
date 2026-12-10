@@ -49,7 +49,8 @@
 | **خرید درون هر ربات + رسید به مالک** | `TESTED` | `plans_view`/`handle_receipt_photo` در `mpp/sub_bots.py`، `AdminBot.send_receipt_card`، تحویل تصمیم با `SubBotService.send_to`، `tests/test_subbot_purchase.py` — commit `6f5b9f0`؛ در تلگرام واقعی دیده نشده (K-045) |
 | **لایهٔ Cloud / Always-On** | `DEPLOYED` (۲۰۲۶-۱۲-۰۶) | `cloud/` روی Cloudflare: `https://mpp-hybrid.alinaziri1381.workers.dev` (D1 `mpp-hybrid`، صف `mpp-jobs`/`mpp-jobs-dlq`، Cron `*/5`)؛ `cloud/test/worker.test.mjs` ۱۱ passed؛ وب‌هوک ۶ ربات ثبت و آپدیت واقعی دریافت شد |
 | **Heartbeat و Engine Supervisor** | `TESTED` (محلی) | `mpp/hybrid/engine.py`، `mpp/hybrid/service.py`، `tests/test_hybrid_engine.py` |
-| **ماژول همکاری با ما** | `TESTED` | `mpp/cooperation/` (service/verifier/texts/models)، مهاجرت ۲۹، پنل `CooperationCenterPage`، `tests/test_cooperation_module.py` ۲۰ passed؛ در تلگرام واقعی اجرا نشده (K-051) |
+| **ماژول همکاری با ما** | `TESTED` | `mpp/cooperation/` (service/verifier/texts/models/matrix/health/distribution/recovery) + فاز ۳ (`router.py`, `notify.py`)؛ مهاجرت‌های ۲۹/۳۲/۳۳؛ پنل `CooperationCenterPage`؛ `tests/test_cooperation_module.py` + `tests/test_coop_bot_flow.py` ۱۸ تست تازه؛ در تلگرام واقعی اجرا نشده (K-051) |
+| **ربات همکاری (فاز ۳) و اعلان صف‌شده (فاز ۲.۵)** | `TESTED` | منوی شش‌گزینه‌ای، پیشرفت مأموریت، پنج دکمهٔ واقعی، سه گزارش با صف بررسی، صفحهٔ گزارش مدیر، اعلان از `_maintenance_loop`؛ `pytest` ۱۰۲۱ passed exit 0؛ ماتریس روی دیتابیس واقعی هنوز صفر سطر است و اسکن واقعی اجرا نشده |
 | **پنل زیرساخت و سلامت ۲۴/۷** | `IMPLEMENTED` | `InfrastructurePage` در `mpp/admin/desktop.py` (بازکردن پنل در این محیط تست نشده) |
 
 جزئیات نیازمندی‌ها: [`APPROVED_REQUIREMENTS.md`](APPROVED_REQUIREMENTS.md)

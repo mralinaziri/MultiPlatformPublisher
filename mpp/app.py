@@ -49,7 +49,12 @@ from .core import (
 )
 from .core.ttl import delivery_ttl_hours
 from .customers import CustomerService, PaymentService, PlansService
-from .cooperation import BotMembershipVerifier, CooperationHealth, CooperationService
+from .cooperation import (
+    BotMembershipVerifier,
+    CooperationHealth,
+    CooperationNotifier,
+    CooperationService,
+)
 from .customers.helpers import HelperService
 from .customers.onboarding import OnboardingService
 from .database import (
@@ -320,6 +325,13 @@ class App:
         self.cooperation_health = CooperationHealth(
             self.cooperation, self.cooperation.matrix
         )
+        # Phase 2.5: notices go through a queue. The sender is the owner bot;
+        # an empty chat id means "every owner id". Nothing is sent from a
+        # volunteer's request: the maintenance loop flushes the queue.
+        self.cooperation_notifier = CooperationNotifier(
+            self.cooperation, self.db, sender=self._send_cooperation_notice
+        )
+        self.cooperation.notifier = self.cooperation_notifier
         try:
             self.cooperation.sync_bots()
             self.cooperation.sync_from_helper_pool()
@@ -3079,6 +3091,38 @@ class App:
             except Exception:
                 log.exception("automatic review recheck failed")
 
+    def _send_cooperation_notice(self, text: str, telegram_user_id: str = "") -> bool:
+        """Deliver one queued cooperation notice through the owner bot.
+
+        ``notifier.flush`` runs this in a worker thread, so it uses the blocking
+        ``_call`` of the manager bot. An empty ``telegram_user_id`` means "the
+        owner": the notice goes to every owner id. A volunteer can only be
+        reached when they have started this bot; otherwise the row is retried
+        and then marked failed, which the panel shows.
+        """
+        bot = getattr(self, "admin_bot", None)
+        if bot is None:
+            return False
+        target = str(telegram_user_id or "").strip()
+        targets = [int(target)] if target.isdigit() else sorted(bot.admin_ids)
+        delivered = False
+        for chat_id in targets:
+            try:
+                reply = bot._call(
+                    "sendMessage",
+                    {
+                        "chat_id": chat_id,
+                        "text": text[:4096],
+                        "disable_web_page_preview": True,
+                    },
+                )
+            except Exception:  # noqa: BLE001 - one failed notice never stops the rest
+                log.warning("cooperation notice failed for %s", chat_id, exc_info=True)
+                continue
+            if (reply or {}).get("ok"):
+                delivered = True
+        return delivered
+
     async def _maintenance_loop(self) -> None:
         while not self.scheduler._stop.is_set():
             try:
@@ -3107,6 +3151,13 @@ class App:
                     await asyncio.to_thread(self.cooperation_health.tick)
                 except Exception:
                     log.exception("cooperation health tick failed")
+                # Cooperation notices: queue the owner's items from the stored
+                # state, then deliver everything that is pending. Never from a
+                # volunteer's request path.
+                try:
+                    await asyncio.to_thread(self.cooperation_notifier.tick)
+                except Exception:
+                    log.exception("cooperation notification tick failed")
                 if report["rolled"]:
                     log.info("rolled %d customer quota periods", report["rolled"])
                 if report["reminders"]:

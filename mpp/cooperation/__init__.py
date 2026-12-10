@@ -25,11 +25,14 @@ from .models import (
     CooperationGroup,
     CooperationGroupBot,
     CooperationHelper,
+    CooperationNotification,
+    CooperationReport,
     CooperationTask,
     MembershipCheck,
     MembershipEvent,
     id_kind_of,
 )
+from .notify import CooperationNotifier
 from .service import CooperationError, CooperationService
 from .verifier import BotMembershipVerifier
 
@@ -45,6 +48,9 @@ __all__ = [
     "CooperationGroupBot",
     "CooperationHealth",
     "CooperationHelper",
+    "CooperationNotification",
+    "CooperationNotifier",
+    "CooperationReport",
     "CooperationService",
     "CooperationTask",
     "MembershipCheck",

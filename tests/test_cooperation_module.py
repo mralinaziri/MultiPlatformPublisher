@@ -418,7 +418,9 @@ def test_task_view_contains_the_link_and_every_bot(no_cooldown):
     assert "https://t.me/+InviteCoop" in text
     assert "@bot_r" in text and "@bot_s" in text
     buttons = json.dumps(markup, ensure_ascii=False)
-    assert "co:ok:" in buttons and "co:next" in buttons
+    # Phase 3 replaced «وظیفهٔ بعدی» with the explicit «رد کردن مأموریت»
+    # (co:skip:<id>), which does the same release with the task id named.
+    assert "co:ok:" in buttons and "co:skip:" in buttons
 
 
 def test_sub_bot_cooperation_button_starts_the_module(app):
@@ -454,4 +456,4 @@ def test_sub_bot_cooperation_button_starts_the_module(app):
     body = sent[-1]["text"]
     assert "coop_subbot" in body
     assert "@bot_t" in body
-    assert "co:next" in json.dumps(sent[-1]["reply_markup"], ensure_ascii=False)
+    assert "co:skip:" in json.dumps(sent[-1]["reply_markup"], ensure_ascii=False)

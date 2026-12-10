@@ -357,6 +357,74 @@ class MembershipEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class CooperationReport(Base):
+    """A volunteer's claim about a group (phase 3).
+
+    A report is **not** a verdict: the group only becomes ``needs_review`` until
+    the owner decides. Nothing here disables a group by itself, and nothing here
+    touches the membership matrix, which only a Bot API answer writes.
+    """
+
+    __tablename__ = "coop_reports"
+    __table_args__ = (
+        # The same volunteer cannot file the same claim twice for one mission.
+        UniqueConstraint("task_id", "reason", name="uq_coop_report_task_reason"),
+        Index("ix_coop_reports_status", "status", "created_at"),
+        Index("ix_coop_reports_group", "group_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int | None] = mapped_column(
+        ForeignKey("coop_tasks.id", ondelete="SET NULL"), nullable=True
+    )
+    group_id: Mapped[int | None] = mapped_column(
+        ForeignKey("coop_groups.id", ondelete="SET NULL"), nullable=True
+    )
+    helper_id: Mapped[int | None] = mapped_column(
+        ForeignKey("coop_helpers.id", ondelete="SET NULL"), nullable=True
+    )
+    telegram_user_id: Mapped[str] = mapped_column(String(64), default="")
+    # refuses_bots | bad_link | admin_denied | other
+    reason: Mapped[str] = mapped_column(String(32), default="other")
+    note: Mapped[str] = mapped_column(String(300), default="")
+    # open | accepted | dismissed
+    status: Mapped[str] = mapped_column(String(16), default="open")
+    decision: Mapped[str] = mapped_column(String(24), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    resolved_by: Mapped[str] = mapped_column(String(64), default="")
+
+
+class CooperationNotification(Base):
+    """One queued message for a volunteer or an admin (phase 2.5).
+
+    ``dedupe_key`` is unique, so a repeated event can never send the same
+    message twice. A row is written first and sent later from
+    ``App._maintenance_loop``; a bot restart therefore loses no notice.
+    """
+
+    __tablename__ = "coop_notifications"
+    __table_args__ = (
+        UniqueConstraint("dedupe_key", name="uq_coop_notification_key"),
+        Index("ix_coop_notifications_state", "status", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # helper | admin
+    recipient_type: Mapped[str] = mapped_column(String(16), default="helper")
+    telegram_user_id: Mapped[str] = mapped_column(String(64), default="")
+    kind: Mapped[str] = mapped_column(String(32), default="")
+    dedupe_key: Mapped[str] = mapped_column(String(160), default="")
+    group_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    text: Mapped[str] = mapped_column(Text, default="")
+    # pending | sent | failed | skipped (switch was off when it came due)
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 COOP_MODELS: tuple[type[Base], ...] = (
     CooperationGroup,
     CooperationHelper,
@@ -364,6 +432,8 @@ COOP_MODELS: tuple[type[Base], ...] = (
     CooperationGroupBot,
     CooperationTask,
     CooperationEvent,
+    CooperationReport,
+    CooperationNotification,
     BotGroupMembership,
     MembershipCheck,
     MembershipEvent,

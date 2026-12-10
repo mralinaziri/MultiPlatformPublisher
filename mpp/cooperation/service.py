@@ -31,10 +31,12 @@ from .models import (
     CooperationGroup,
     CooperationGroupBot,
     CooperationHelper,
+    CooperationReport,
     CooperationTask,
     MembershipCheck,
     id_kind_of,
 )
+from .texts import REPORT_REASON_LABELS_FA
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +60,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # Fairness caps for one volunteer.
     "max_open_tasks_per_helper": 2,
     "max_daily_tasks": 10,
+    # Phase 2.5: queued notices. The owner's notices come from the loop.
+    "notify_enabled": True,
+    "notify_admin": True,
     # Priority weights (phase 1 table). Tunable without a code change.
     "w_missing_bots": 30.0,
     "w_priority": 20.0,
@@ -132,6 +137,9 @@ class CooperationService:
         self.clock = clock or utcnow
         # Set by ``App`` right after construction (and by tests that need it).
         self.verifier = None
+        # ``CooperationNotifier`` is attached by ``App``: notices are queued by
+        # the service and delivered from the maintenance loop, never inline.
+        self.notifier = None
         self.matrix = MembershipMatrix(
             db, _VerifierProxy(self), clock=self.clock, settings=self.setting
         )
@@ -854,6 +862,7 @@ class CooperationService:
         """Expire overdue tasks and put their groups back in the queue."""
         now = self._now()
         released = 0
+        expired: list[tuple[int, int, str]] = []
         with self.db.session() as session:
             rows = (
                 session.query(CooperationTask)
@@ -887,16 +896,38 @@ class CooperationService:
                         group.status = "waiting"
                     group.assigned_helper_id = None
                     group.assigned_at = None
+                expired.append(
+                    (
+                        int(task.id),
+                        int(task.helper_id),
+                        (group.title or group.external_id) if group is not None else "",
+                    )
+                )
                 released += 1
             session.commit()
         if released:
             self._audit("system", "coop_tasks_expired", "task", 0, {"count": released})
+        # The volunteer is not in the chat right now (this runs from the loop),
+        # so the notice is queued; the dedupe key makes a re-run harmless.
+        if self.notifier is not None:
+            for task_id, helper_id, title in expired:
+                self.notifier.queue_helper(
+                    helper_id, kind="task_expired",
+                    dedupe_key=f"expired:{task_id}", task_id=task_id,
+                    text=(
+                        f"⏳ مهلت مأموریت «{title or 'گروه'}» (#{task_id}) تمام شد "
+                        "و گروه به صف برگشت.\nهر وقت خواستی از «شروع همکاری» "
+                        "وظیفهٔ تازه بگیر."
+                    ),
+                )
         return released
 
     # ----------------------------------------------------------- verification
     def submit_done(self, telegram_user_id: Any, task_id: int, *,
                     verifier=None, source: str = "helper") -> dict[str, Any]:
         """Volunteer pressed «انجام شد»: verify, never trust the button."""
+        if verifier is None:
+            verifier = self.verifier
         user_id = str(telegram_user_id or "").strip()
         with self.db.session() as session:
             task = session.get(CooperationTask, int(task_id))
@@ -1109,8 +1140,22 @@ class CooperationService:
                 group.status = "waiting"
                 group.assigned_helper_id = None
             group_id = int(group.id)
+            helper_id = int(task.helper_id)
+            title = group.title or group.external_id
             session.commit()
         self._audit(actor, "coop_task_approved", "task", task_id, {})
+        # The owner's decision happened outside the volunteer's chat, so it is
+        # the one completion the volunteer cannot see: queue it.
+        if self.notifier is not None:
+            self.notifier.queue_helper(
+                helper_id, kind="task_done",
+                dedupe_key=f"done:{int(task_id)}", task_id=int(task_id),
+                group_id=group_id,
+                text=(
+                    f"✅ مأموریت «{title}» تأیید شد.\n"
+                    "مدیر عضویت ربات‌ها را تأیید کرد. ممنون!"
+                ),
+            )
         return {"state": "verified", "group_completed": self.group_completed(group_id)}
 
     def owner_reject(self, task_id: int, *, note: str = "",
@@ -1352,6 +1397,334 @@ class CooperationService:
                     {"priority": row["priority"]})
         return row
 
+    # ------------------------------------------------------- phase 3: reports
+    def report_issue(self, telegram_user_id: Any, task_id: int, reason: str, *,
+                     note: str = "", actor: str = "helper") -> dict[str, Any]:
+        """A volunteer's claim about one group. A claim is not a verdict.
+
+        The mission is closed with ``release_reason='reported'`` so the same
+        volunteer can take the next group at once. The group goes to
+        ``needs_review`` and stays out of the queue until the owner decides; no
+        group is ever disabled by a volunteer's report. The owner's list is the
+        ``coop_reports`` row, and the notice is queued for the loop, not sent
+        from this call.
+        """
+        reason = str(reason or "").strip()
+        if reason not in REPORT_REASON_LABELS_FA:
+            raise CooperationError("دلیل گزارش نامعتبر است")
+        user_id = str(telegram_user_id or "").strip()
+        now = self._now()
+        with self.db.session() as session:
+            task = session.get(CooperationTask, int(task_id))
+            if task is None:
+                raise CooperationError("وظیفه پیدا نشد")
+            helper = session.get(CooperationHelper, int(task.helper_id))
+            if helper is None or helper.telegram_user_id != user_id:
+                raise CooperationError("این وظیفه مال شما نیست")
+            existing = (
+                session.query(CooperationReport)
+                .filter(
+                    CooperationReport.task_id == int(task.id),
+                    CooperationReport.reason == reason,
+                )
+                .first()
+            )
+            if existing is not None:
+                return {
+                    "state": "duplicate", "report_id": int(existing.id),
+                    "reason": reason,
+                    "label": REPORT_REASON_LABELS_FA[reason],
+                }
+            if task.status not in OPEN_TASK_STATUSES:
+                return {
+                    "state": "closed", "status": task.status,
+                    "task": self.task(int(task.id)),
+                }
+            group = session.get(CooperationGroup, int(task.group_id))
+            group_id = int(task.group_id)
+            report = CooperationReport(
+                task_id=int(task.id),
+                group_id=group_id,
+                helper_id=int(helper.id),
+                telegram_user_id=user_id,
+                reason=reason,
+                note=str(note or "")[:300],
+                status="open",
+                created_at=now,
+            )
+            session.add(report)
+            session.flush()
+            report_id = int(report.id)
+            label = REPORT_REASON_LABELS_FA[reason]
+            task.status = "cancelled"
+            task.finished_at = now
+            task.released_at = now
+            task.release_reason = "reported"
+            task.last_error = label[:500]
+            title = ""
+            if group is not None:
+                title = group.title or group.external_id
+                group.status = "needs_review"
+                group.assigned_helper_id = None
+                group.assigned_at = None
+                group.last_error = label
+            session.commit()
+        self._audit(
+            actor, "coop_report_opened", "group", group_id,
+            {"report_id": report_id, "reason": reason,
+             "task_id": int(task_id), "group": title},
+        )
+        return {
+            "state": "reported", "report_id": report_id, "reason": reason,
+            "label": label, "title": title, "group_id": group_id,
+        }
+
+    def skip_task(self, telegram_user_id: Any, task_id: int, *, note: str = "",
+                  actor: str = "helper") -> dict[str, Any]:
+        """«رد کردن مأموریت»: the group goes to someone else, not to the bin."""
+        user_id = str(telegram_user_id or "").strip()
+        now = self._now()
+        with self.db.session() as session:
+            task = session.get(CooperationTask, int(task_id))
+            if task is None:
+                raise CooperationError("وظیفه پیدا نشد")
+            helper = session.get(CooperationHelper, int(task.helper_id))
+            if helper is None or helper.telegram_user_id != user_id:
+                raise CooperationError("این وظیفه مال شما نیست")
+            if task.status not in OPEN_TASK_STATUSES:
+                return {"state": "closed", "status": task.status}
+            task.status = "cancelled"
+            task.finished_at = now
+            task.released_at = now
+            task.release_reason = "skipped"
+            task.last_error = (note or "همکار مأموریت را رد کرد")[:500]
+            group = session.get(CooperationGroup, int(task.group_id))
+            if group is not None:
+                if group.status != "completed":
+                    if group.deleted_at is None and group.enabled:
+                        group.status = "waiting"
+                    group.last_error = ""
+                group.assigned_helper_id = None
+                group.assigned_at = None
+            group_id = int(task.group_id)
+            session.commit()
+        self._audit(actor, "coop_task_skipped", "task", int(task_id),
+                    {"group_id": group_id})
+        return {"state": "skipped", "group_id": group_id, "title": ""}
+
+    def decide_report(self, report_id: int, decision: str, *, note: str = "",
+                      actor: str = "manager") -> dict[str, Any]:
+        """The owner's answer to one report. Accepting never disables a group."""
+        decision = str(decision or "").strip()
+        if decision not in {"accepted", "dismissed"}:
+            raise CooperationError("تصمیم گزارش نامعتبر است")
+        now = self._now()
+        with self.db.session() as session:
+            report = session.get(CooperationReport, int(report_id))
+            if report is None:
+                raise CooperationError("گزارش پیدا نشد")
+            if report.status != "open":
+                return {"state": "closed", "status": report.status}
+            report.status = decision
+            report.decision = decision
+            report.resolved_at = now
+            report.resolved_by = str(actor or "")[:64]
+            group_id = int(report.group_id or 0)
+            helper_id = int(report.helper_id or 0)
+            task_id = int(report.task_id or 0)
+            group = session.get(CooperationGroup, group_id) if group_id else None
+            title = ""
+            group_status = ""
+            if group is not None:
+                title = group.title or group.external_id
+                if decision == "accepted":
+                    # The owner still decides the group; the claim only flags it.
+                    group.status = "needs_review"
+                    group.last_error = (
+                        "گزارش پذیرفته‌شده: "
+                        + REPORT_REASON_LABELS_FA.get(report.reason, report.reason)
+                    )
+                else:
+                    others = (
+                        session.query(CooperationReport)
+                        .filter(
+                            CooperationReport.group_id == int(group.id),
+                            CooperationReport.id != int(report.id),
+                            CooperationReport.status == "open",
+                        )
+                        .count()
+                    )
+                    if (
+                        not others
+                        and group.deleted_at is None
+                        and group.enabled
+                        and group.status == "needs_review"
+                    ):
+                        group.status = (
+                            "completed"
+                            if self._all_bots_verified(session, int(group.id))
+                            else "waiting"
+                        )
+                    if not others:
+                        group.last_error = ""
+                group_status = group.status
+            session.commit()
+        self._audit(
+            actor, "coop_report_decided", "group", group_id,
+            {"report_id": int(report_id), "decision": decision, "note": note[:200]},
+        )
+        if helper_id and self.notifier is not None:
+            if decision == "accepted":
+                text = (
+                    f"✅ گزارش شما برای «{title or 'گروه'}» بررسی شد و پذیرفته شد.\n"
+                    "ممنون که اطلاع دادی؛ گروه برای بررسی در فهرست مدیر ماند."
+                )
+            else:
+                text = (
+                    f"↩️ گزارش شما برای «{title or 'گروه'}» پذیرفته نشد.\n"
+                    "گروه دوباره در صف وظایف است؛ اگر مشکل هنوز هست با مدیریت تماس بگیر."
+                )
+            self.notifier.queue_helper(
+                helper_id, kind="report_decided",
+                dedupe_key=f"report:{int(report_id)}:{decision}",
+                text=text, group_id=group_id or None, task_id=task_id or None,
+            )
+        return {"state": "decided", "decision": decision,
+                "group_status": group_status, "title": title}
+
+    def report_rows(self, *, status: str = "open", limit: int = 100) -> list[dict[str, Any]]:
+        """The owner's review queue, newest first."""
+        with self.db.session() as session:
+            query = session.query(CooperationReport)
+            if status:
+                query = query.filter(CooperationReport.status == status)
+            rows = query.order_by(CooperationReport.id.desc()).limit(int(limit)).all()
+            result = []
+            for row in rows:
+                group = (
+                    session.get(CooperationGroup, int(row.group_id))
+                    if row.group_id else None
+                )
+                helper = (
+                    session.get(CooperationHelper, int(row.helper_id))
+                    if row.helper_id else None
+                )
+                result.append(
+                    {
+                        "id": int(row.id),
+                        "group_id": int(row.group_id or 0),
+                        "task_id": int(row.task_id or 0),
+                        "title": (group.title or group.external_id) if group else "",
+                        "reason": row.reason,
+                        "reason_fa": REPORT_REASON_LABELS_FA.get(row.reason, row.reason),
+                        "note": row.note or "",
+                        "status": row.status,
+                        "decision": row.decision or "",
+                        "helper": (
+                            (helper.full_name or helper.username or helper.telegram_user_id)
+                            if helper else ""
+                        ),
+                        "telegram_user_id": row.telegram_user_id or "",
+                        "created_at": row.created_at,
+                        "resolved_at": row.resolved_at,
+                    }
+                )
+            return result
+
+    def open_reports(self) -> int:
+        with self.db.session() as session:
+            return int(
+                session.query(CooperationReport)
+                .filter(CooperationReport.status == "open")
+                .count()
+            )
+
+    # ------------------------------------------------- phase 3: helper profile
+    def helper_status(self, telegram_user_id: Any) -> dict[str, Any]:
+        """The volunteer's own numbers, counted from stored rows only."""
+        user_id = str(telegram_user_id or "").strip()
+        with self.db.session() as session:
+            helper = (
+                session.query(CooperationHelper)
+                .filter(CooperationHelper.telegram_user_id == user_id)
+                .first()
+            )
+            if helper is None:
+                return {"registered": False}
+            completed = int(helper.completed_tasks or 0)
+            rejected = int(helper.rejected_tasks or 0)
+            open_tasks = (
+                session.query(CooperationTask)
+                .filter(
+                    CooperationTask.helper_id == int(helper.id),
+                    CooperationTask.status.in_(OPEN_TASK_STATUSES),
+                )
+                .count()
+            )
+            reports = (
+                session.query(CooperationReport)
+                .filter(CooperationReport.helper_id == int(helper.id))
+                .count()
+            )
+            helpers = session.query(CooperationHelper).count()
+            ahead = (
+                session.query(CooperationHelper)
+                .filter(CooperationHelper.completed_tasks > completed)
+                .count()
+            )
+            points = max(0, completed * 10 - rejected * 5)
+            return {
+                "registered": True,
+                "helper_id": int(helper.id),
+                "telegram_user_id": helper.telegram_user_id,
+                "username": helper.username or "",
+                "full_name": helper.full_name or "",
+                "status": helper.status,
+                "blocked": helper.status == "blocked",
+                "completed": completed,
+                "rejected": rejected,
+                "open_tasks": int(open_tasks),
+                "reports": int(reports),
+                "points": int(points),
+                "level": 1 + min(5, int(points) // 20),
+                "rank": int(ahead) + 1,
+                "helpers": int(helpers),
+            }
+
+    def leaderboard(self, limit: int = 10) -> list[dict[str, Any]]:
+        """Rank from verified missions only. No full id is shown to anyone."""
+        with self.db.session() as session:
+            rows = (
+                session.query(CooperationHelper)
+                .order_by(
+                    CooperationHelper.completed_tasks.desc(),
+                    CooperationHelper.id.asc(),
+                )
+                .limit(max(1, int(limit)))
+                .all()
+            )
+            result = []
+            for row in rows:
+                completed = int(row.completed_tasks or 0)
+                if completed <= 0:
+                    continue
+                rejected = int(row.rejected_tasks or 0)
+                name = (row.full_name or "").strip()
+                if not name and row.username:
+                    name = f"@{row.username}"
+                if not name:
+                    name = "همکار"
+                result.append(
+                    {
+                        "helper_id": int(row.id),
+                        "telegram_user_id": row.telegram_user_id,
+                        "label": name[:40],
+                        "completed": completed,
+                        "points": int(max(0, completed * 10 - rejected * 5)),
+                    }
+                )
+            return result
+
     # ------------------------------------------------------------------ stats
     def stats(self) -> dict[str, Any]:
         self.release_expired()
@@ -1405,6 +1778,7 @@ class CooperationService:
                 "settings": self.settings(),
                 # Phase 2: what the matrix knows right now.
                 "needs_fix": len(self.matrix.needs_fix(limit=1000)),
+                "open_reports": self.open_reports(),
                 "blocked": int(
                     session.query(CooperationGroup)
                     .filter(

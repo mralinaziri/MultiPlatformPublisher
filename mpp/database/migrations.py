@@ -12,7 +12,7 @@ from .models import Base
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 32
+SCHEMA_VERSION = 33
 SCHEMA_NAME = "initial"
 
 
@@ -220,7 +220,28 @@ MIGRATIONS: list[tuple[int, str, callable]] = [
         "membership_engine",
         lambda conn: _membership_engine(conn),
     ),
+    (
+        33,
+        "cooperation_reports_and_notifications",
+        lambda conn: _cooperation_reports(conn),
+    ),
 ]
+
+
+def _cooperation_reports(conn) -> None:
+    """v33: the volunteer's report queue and the queued notices (phase 3/2.5).
+
+    Purely additive. A report is a claim, not a verdict: nothing here disables
+    a group or changes the membership matrix. ``coop_notifications`` is a
+    delivery queue, so the bot never sends a message from a user's request.
+    """
+    from ..cooperation import models as coop_models
+
+    for model in (
+        coop_models.CooperationReport,
+        coop_models.CooperationNotification,
+    ):
+        model.__table__.create(conn, checkfirst=True)
 
 
 def _destination_permission_guard(conn) -> None:

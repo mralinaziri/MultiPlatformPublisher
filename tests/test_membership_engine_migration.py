@@ -138,7 +138,7 @@ def test_migration_is_idempotent(tmp_path):
     assert groups == 2
 
 
-def test_full_initialize_reaches_version_32(tmp_path):
+def test_full_initialize_reaches_the_current_version(tmp_path):
     path = tmp_path / "fresh.db"
     engine = create_engine(f"sqlite:///{path.as_posix()}")
     initialize(engine)
@@ -150,6 +150,9 @@ def test_full_initialize_reaches_version_32(tmp_path):
                 text("SELECT name FROM sqlite_master WHERE type='table'")
             ).fetchall()
         }
-    assert int(version) == SCHEMA_VERSION == 32
+    assert int(version) == SCHEMA_VERSION == 33
     assert "bot_group_memberships" in tables
     assert "coop_group_bots" in tables    # legacy table is kept on purpose
+    # v33: the volunteer report queue and the queued notices.
+    assert "coop_reports" in tables
+    assert "coop_notifications" in tables
