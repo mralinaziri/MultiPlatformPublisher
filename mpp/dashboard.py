@@ -645,6 +645,15 @@ def _console_payload(app: App) -> dict[str, Any]:
     )
     sections["queue"] = (sections["status"] or {}).get("queue", {})
     sections["queue_lag"] = (sections["status"] or {}).get("queue_lag", {})
+
+    def membership() -> dict[str, Any]:
+        from .membership_center import membership_payload
+
+        return membership_payload(app, {"view": ["summary"]})
+
+    # Phase 4 counters ride with the console snapshot so the overview KPIs are
+    # correct on the first paint; the six detail pages load on demand.
+    sections["membership"] = read("membership", membership, {})
     return sections
 
 
@@ -1098,6 +1107,12 @@ class DashboardServer:
                     return _command_center(app)
                 if path == "/api/console":
                     return _console_payload(app)
+                if path == "/api/membership":
+                    # Phase 4: the membership command center reads only stored
+                    # rows and never takes a Bot API call on a GET.
+                    from .membership_center import membership_payload
+
+                    return membership_payload(app, query)
                 if path == "/api/queue":
                     return app.queue_lag()
                 if path == "/api/review":
@@ -1593,6 +1608,12 @@ class DashboardServer:
                         }
                     elif action in {"route-refresh", "route-health"}:
                         result = {"updated": app.routes.refresh_health()}
+                    elif action.startswith("membership-"):
+                        from .membership_center import membership_action
+
+                        result = membership_action(
+                            app, action, data, actor=actor
+                        )
                     else:
                         self._json({"error": "not found"}, 404)
                         return

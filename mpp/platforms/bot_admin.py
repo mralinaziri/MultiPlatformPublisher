@@ -213,6 +213,27 @@ class BotAdminService:
         self._audit("bot_removed", account_id, {"label": label}, actor=actor)
         return True
 
+    def set_label(self, account_id: int, label: str, *,
+                  actor: str = "manager") -> dict[str, Any]:
+        """Rename a bot account: the label every panel and report shows.
+
+        The token is untouched, so editing a name never needs the secret and
+        never re-runs a network check.
+        """
+        text = (label or "").strip()[:256]
+        if not text:
+            raise BotAdminError("نام ربات خالی است")
+        with self.db.session() as session:
+            account = session.get(Account, int(account_id))
+            if account is None or account.kind != "bot":
+                raise BotAdminError("ربات پیدا نشد")
+            previous = account.label
+            account.label = text
+            session.commit()
+        self._audit("bot_label", account_id, {"previous": previous, "now": text},
+                    actor=actor)
+        return {"id": int(account_id), "label": text}
+
     def verify(self, account_id: int, *, actor: str = "manager") -> dict[str, Any]:
         """Real ``getMe`` check; the outcome is persisted, never assumed."""
         token = self.credentials.get_bot_token(int(account_id))

@@ -1158,6 +1158,109 @@ class CooperationService:
             )
         return {"state": "verified", "group_completed": self.group_completed(group_id)}
 
+    def owner_release_task(self, task_id: int, *, note: str = "",
+                           actor: str = "manager") -> dict[str, Any]:
+        """The owner frees a mission: the group goes back to the queue.
+
+        Nothing is deleted: the task keeps its row with ``release_reason`` set,
+        so the volunteer's history and the assignment log stay readable.
+        """
+        now = self._now()
+        with self.db.session() as session:
+            task = session.get(CooperationTask, int(task_id))
+            if task is None:
+                raise CooperationError("وظیفه پیدا نشد")
+            if task.status not in OPEN_TASK_STATUSES:
+                return {"state": "closed", "status": task.status}
+            task.status = "cancelled"
+            task.finished_at = now
+            task.released_at = now
+            task.release_reason = "owner"
+            task.last_error = (note or "مدیر مأموریت را آزاد کرد")[:500]
+            group = session.get(CooperationGroup, int(task.group_id))
+            group_id = int(task.group_id)
+            if group is not None:
+                if group.status != "completed":
+                    group.status = (
+                        "waiting"
+                        if group.deleted_at is None and group.enabled
+                        else "disabled"
+                    )
+                group.assigned_helper_id = None
+                group.assigned_at = None
+            session.commit()
+        self._audit(actor, "coop_task_released", "task", int(task_id),
+                    {"group_id": group_id, "note": note[:200]})
+        return {"state": "released", "group_id": group_id}
+
+    def owner_reassign(self, task_id: int, helper_id: int,
+                       *, actor: str = "manager") -> dict[str, Any]:
+        """Hand the same group to another volunteer, through a real task row.
+
+        The old mission is closed with ``release_reason='reassigned'``; the new
+        one is created with the same rule as a normal assignment (fairness caps,
+        expiry, one open task per group enforced by the database).
+        """
+        allowed, _reason = self._helper_has_room(int(helper_id))
+        if not allowed:
+            raise CooperationError(
+                "این همکار در حال حاضر ظرفیت ندارد (سقف مأموریت باز یا سقف روزانه)"
+            )
+        now = self._now()
+        with self.db.session() as session:
+            task = session.get(CooperationTask, int(task_id))
+            if task is None:
+                raise CooperationError("وظیفه پیدا نشد")
+            if task.status not in OPEN_TASK_STATUSES:
+                return {"state": "closed", "status": task.status}
+            helper = session.get(CooperationHelper, int(helper_id))
+            if helper is None:
+                raise CooperationError("همکار پیدا نشد")
+            if helper.status != "active":
+                raise CooperationError("این همکار فعال نیست")
+            group = session.get(CooperationGroup, int(task.group_id))
+            if group is None or group.deleted_at is not None:
+                raise CooperationError("گروه این مأموریت در دسترس نیست")
+            bots = self._missing_bots(session, int(group.id))
+            if not bots:
+                raise CooperationError("همهٔ ربات‌ها در این گروه تأیید شده‌اند؛ مأموریتی لازم نیست")
+            task.status = "cancelled"
+            task.finished_at = now
+            task.released_at = now
+            task.release_reason = "reassigned"
+            task.last_error = "مدیر مأموریت را به همکار دیگری داد"
+            session.flush()
+            per_task = int(self.setting("bots_per_task") or 1)
+            timeout = int(self.setting("task_timeout_minutes") or 60)
+            expires_at = now + timedelta(minutes=timeout)
+            fresh = CooperationTask(
+                group_id=int(group.id),
+                helper_id=int(helper_id),
+                bot_ids_json=json.dumps([bot["id"] for bot in bots[:per_task]]),
+                status="assigned",
+                assigned_at=now,
+                deadline_at=expires_at,
+                expires_at=expires_at,
+            )
+            session.add(fresh)
+            try:
+                session.flush()
+            except IntegrityError as exc:
+                session.rollback()
+                raise CooperationError("یک مأموریت باز دیگر برای این گروه هست") from exc
+            group.status = "assigned"
+            group.assigned_helper_id = int(helper_id)
+            group.assigned_at = now
+            group.last_error = None
+            new_id = int(fresh.id)
+            group_id = int(group.id)
+            session.commit()
+        self._audit(actor, "coop_task_reassigned", "task", new_id,
+                    {"group_id": group_id, "previous_task": int(task_id),
+                     "helper_id": int(helper_id)})
+        return {"state": "reassigned", "task_id": new_id,
+                "group_id": group_id}
+
     def owner_reject(self, task_id: int, *, note: str = "",
                      actor: str = "manager") -> dict[str, Any]:
         with self.db.session() as session:

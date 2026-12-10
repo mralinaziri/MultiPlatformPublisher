@@ -392,6 +392,17 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
       <div class="sub" data-group="g-settings">
         <button data-pane="tunnels" data-sub="تونل، هستهٔ xray، پروکسی و تست مسیر"><span>شبکه و تونل</span></button>
       </div>
+
+      <button class="grp" type="button" data-group="g-mcc" data-first="mcc"><span>مرکز فرماندهی عضویت</span><span class="n">14</span></button>
+      <div class="sub" data-group="g-mcc">
+        <button data-pane="mcc" data-sub="شمارنده‌های زندهٔ گروه، ربات، عضویت و مأموریت"><span>داشبورد عضویت</span><span class="badge-n" id="navMccProblem">—</span></button>
+        <button data-pane="mcc-bots" data-sub="افزودن، ویرایش، فعال‌سازی و بررسی سلامت توکن هر ربات"><span>فهرست ربات‌ها</span></button>
+        <button data-pane="mcc-groups" data-sub="گروه‌ها با فیلتر وضعیت، ربات‌های ناقص و گزارش مشترکین"><span>فهرست گروه‌ها</span></button>
+        <button data-pane="mcc-matrix" data-sub="جدول گروه × ربات با وضعیت هر خانه"><span>ماتریس عضویت</span></button>
+        <button data-pane="mcc-tasks" data-sub="مأموریت‌های فعال، تکمیل‌شده، منقضی و نیازمند بررسی"><span>مرکز تخصیص</span></button>
+        <button data-pane="mcc-analytics" data-sub="نرخ موفقیت، میانگین زمان تکمیل و گزارش‌های اشتباه"><span>تحلیل همکاری</span></button>
+        <button data-pane="mcc-errors" data-sub="همهٔ خطاهای عضویت و گروه در یک جا"><span>مرکز خطاها</span><span class="badge-n" id="navMccErrors">—</span></button>
+      </div>
     </nav>
     <div class="sidefoot">
       <div class="who"><span>مالک اصلی سیستم</span><span class="dot"></span></div>
@@ -939,12 +950,142 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
           </div>
         </div>
       </section>
+
+      <section class="pane" id="pane-mcc">
+        <div class="pane-head">
+          <div>
+            <h2>داشبورد عضویت</h2>
+            <p>همهٔ شمارنده‌ها از جدول‌های واقعی <span class="mono">coop_groups</span>، <span class="mono">coop_bots</span>، <span class="mono">bot_group_memberships</span> و <span class="mono">coop_tasks</span> خوانده می‌شوند؛ هیچ عددی نمونه یا ساختگی نیست.</p>
+          </div>
+          <button class="btn" data-mcc="reload" data-view="summary">تازه‌سازی</button>
+        </div>
+        <div class="grid kpis" id="mccKpis"></div>
+        <div class="panel">
+          <div class="head"><b>راهنمای شمارنده‌ها</b></div>
+          <div class="body">
+            <p class="note">«عضویت‌های موردنیاز» = گروه‌های فعال × ربات‌های فعال. «تأییدشده»، «ناقص» و «نامشخص» از ستون وضعیت ماتریس می‌آیند. «گروه مشکل‌دار» گروهی است که هنوز همهٔ ربات‌های فعال در آن تأیید نشده‌اند. «همکاران فعال» کسانی هستند که وضعیت فعال دارند و در ۳۰ روز گذشته فعالیت داشته‌اند.</p>
+            <p class="note" id="mccSummaryNote"></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane" id="pane-mcc-bots">
+        <div class="pane-head"><div><h2>فهرست ربات‌ها</h2><p>افزودن، ویرایش نام، فعال/غیرفعال‌سازی و بررسی سلامت توکن. توکن فقط رمزنگاری‌شده ذخیره می‌شود و در هیچ پاسخ یا صفحه‌ای دیده نمی‌شود.</p></div></div>
+        <div class="panel">
+          <div class="head"><b>افزودن ربات</b></div>
+          <div class="body">
+            <form class="form" data-form="mcc-bot-add">
+              <div class="field"><label>نام نمایشی</label><input type="text" name="name" required autocomplete="off"></div>
+              <div class="field"><label>توکن</label><input type="password" name="token" required autocomplete="new-password"></div>
+              <div class="field"><label><input type="checkbox" id="mccAllowTelegram"> اجازهٔ تماس واقعی با تلگرام</label></div>
+              <button class="btn primary" type="submit">افزودن ربات</button>
+            </form>
+            <div class="hint">بدون تیک «اجازهٔ تماس واقعی با تلگرام»، ربات ذخیره می‌شود ولی تأییدنشده و غیرفعال می‌ماند و هیچ درخواستی به تلگرام نمی‌رود.</div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="toolbar">
+            <input type="search" id="mccBotSearch" placeholder="جستجوی نام یا یوزرنیم ربات…" aria-label="جستجوی ربات">
+            <select id="mccBotState" aria-label="وضعیت ربات"><option value="all">همه</option><option value="active">فعال</option><option value="inactive">غیرفعال</option><option value="error">دارای خطا</option></select>
+            <button class="btn" data-mcc="reload" data-view="bots">اعمال</button>
+            <span class="note" id="mccBotCount">—</span>
+          </div>
+          <div class="table-wrap">
+            <table><thead><tr><th>ربات</th><th>وضعیت</th><th>توکن</th><th>عضویت</th><th>خطا</th><th>آخرین بررسی</th><th>اقدام</th></tr></thead><tbody id="mccBotBody"></tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane" id="pane-mcc-groups">
+        <div class="pane-head"><div><h2>فهرست گروه‌ها</h2><p>گروه‌های همکاری، ربات‌های عضو و ناقص، گزارش مشترکین و بررسی دستی. این گروه‌ها فقط در جدول همکاری می‌مانند و به فهرست مقصدهای مشتری نمی‌روند.</p></div></div>
+        <div class="panel">
+          <div class="toolbar">
+            <input type="search" id="mccGroupSearch" placeholder="جستجوی عنوان یا شناسهٔ گروه…" aria-label="جستجوی گروه">
+            <select id="mccGroupStatus" aria-label="وضعیت گروه"><option value="all">همهٔ وضعیت‌ها</option><option value="waiting">در انتظار</option><option value="assigned">تخصیص‌یافته</option><option value="in_progress">در حال انجام</option><option value="completed">تکمیل‌شده</option><option value="needs_review">نیازمند بررسی</option><option value="disabled">غیرفعال</option></select>
+            <select id="mccGroupOnly" aria-label="فیلتر"><option value="all">همه</option><option value="problem">ناقص</option><option value="complete">کامل</option><option value="report">دارای گزارش باز</option><option value="unassignable">بدون راه ورود</option></select>
+            <button class="btn" data-mcc="reload" data-view="groups">اعمال</button>
+            <span class="note" id="mccGroupCount">—</span>
+          </div>
+          <div class="table-wrap">
+            <table><thead><tr><th>گروه</th><th>وضعیت</th><th>دسترسی</th><th>ربات‌ها</th><th>ناقص</th><th>گزارش</th><th>همکار</th><th>اقدام</th></tr></thead><tbody id="mccGroupBody"></tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane" id="pane-mcc-matrix">
+        <div class="pane-head"><div><h2>ماتریس عضویت</h2><p>یک سطر برای هر گروه و یک ستون برای هر ربات فعال. خانه‌ای که هرگز بررسی نشده «بررسی‌نشده» است، نه تأییدشده.</p></div></div>
+        <div class="panel">
+          <div class="toolbar">
+            <input type="search" id="mccMatrixSearch" placeholder="جستجوی گروه…" aria-label="جستجوی ماتریس">
+            <select id="mccMatrixOnly" aria-label="فیلتر خانه"><option value="all">همه</option><option value="problem">دارای خانهٔ تأییدنشده</option><option value="verified">تأییدشده</option><option value="missing">تأییدنشده</option><option value="unknown">نامشخص</option><option value="bot_removed">ربات حذف‌شده</option><option value="unaddable">غیرقابل‌افزودن</option><option value="needs_review">نیازمند بررسی</option></select>
+            <button class="btn" data-mcc="reload" data-view="matrix">اعمال</button>
+            <span class="note" id="mccMatrixCount">—</span>
+          </div>
+          <div class="table-wrap">
+            <table><thead id="mccMatrixHead"></thead><tbody id="mccMatrixBody"></tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane" id="pane-mcc-tasks">
+        <div class="pane-head"><div><h2>مرکز تخصیص</h2><p>مأموریت‌های واقعی همکاران: آزادسازی، تخصیص مجدد، تأیید و رد. هر اقدام در دفتر ممیزی ثبت می‌شود.</p></div></div>
+        <div class="panel">
+          <div class="toolbar">
+            <input type="search" id="mccTaskSearch" placeholder="جستجوی گروه، همکار یا شناسه…" aria-label="جستجوی مأموریت">
+            <select id="mccTaskStatus" aria-label="وضعیت مأموریت"><option value="active">فعال</option><option value="completed">تکمیل‌شده</option><option value="expired">منقضی</option><option value="needs_review">نیازمند بررسی</option><option value="failed">ناموفق</option><option value="cancelled">آزادشده</option><option value="all">همه</option></select>
+            <button class="btn" data-mcc="reload" data-view="tasks">اعمال</button>
+            <span class="note" id="mccTaskCount">—</span>
+          </div>
+          <div class="table-wrap">
+            <table><thead><tr><th>#</th><th>گروه</th><th>همکار</th><th>وضعیت</th><th>ربات‌ها</th><th>زمان</th><th>خطا</th><th>اقدام</th></tr></thead><tbody id="mccTaskBody"></tbody></table>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="head"><b>سابقهٔ همکار</b><span class="note">شناسهٔ عددی همکار را وارد کن</span></div>
+          <div class="body">
+            <div class="form">
+              <div class="field"><label>شناسهٔ همکار</label><input type="number" id="mccHelperId" min="1"></div>
+              <button class="btn" data-mcc="helper-load">نمایش سابقه</button>
+            </div>
+            <div class="hint" id="mccHelperPanel">هنوز همکاری انتخاب نشده است.</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane" id="pane-mcc-analytics">
+        <div class="pane-head">
+          <div><h2>تحلیل همکاری</h2><p>گروه‌های تکمیل‌شده، ربات‌های اضافه‌شده، نرخ موفقیت، میانگین زمان تکمیل، گزارش‌های اشتباه و مأموریت‌های رهاشده.</p></div>
+          <button class="btn" data-mcc="reload" data-view="analytics">تازه‌سازی</button>
+        </div>
+        <div class="grid kpis" id="mccAnalyticsKpis"></div>
+        <div class="panel">
+          <div class="head"><b>همکاران</b></div>
+          <div class="table-wrap">
+            <table><thead><tr><th>همکار</th><th>وضعیت</th><th>تکمیل</th><th>رد</th><th>آخرین فعالیت</th></tr></thead><tbody id="mccAnalyticsBody"></tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane" id="pane-mcc-errors">
+        <div class="pane-head"><div><h2>مرکز خطاها</h2><p>خطاهای بررسی عضویت، خطای سطح گروه و رویدادهای عضویت (حذف ربات، محدودیت نرخ، توکن نامعتبر) در یک فهرست.</p></div></div>
+        <div class="panel">
+          <div class="toolbar">
+            <input type="search" id="mccErrorSearch" placeholder="جستجوی گروه، ربات یا متن خطا…" aria-label="جستجوی خطا">
+            <select id="mccErrorKind" aria-label="نوع خطا"><option value="all">همه</option><option value="cell">خطای عضویت</option><option value="group">خطای گروه</option><option value="event">رویداد عضویت</option></select>
+            <button class="btn" data-mcc="reload" data-view="errors">اعمال</button>
+            <span class="note" id="mccErrorCount">—</span>
+          </div>
+          <div class="table-wrap">
+            <table><thead><tr><th>زمان</th><th>نوع</th><th>گروه</th><th>ربات</th><th>وضعیت</th><th>کد</th><th>متن</th></tr></thead><tbody id="mccErrorBody"></tbody></table>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 </div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <script>
-const S={data:null,busy:false,pane:'overview',subbot:null,route:null};
+const S={data:null,busy:false,pane:'overview',subbot:null,route:null,mcc:null};
 const $=(s)=>document.querySelector(s);
 const $$=(s)=>Array.from(document.querySelectorAll(s));
 const TONE={authorized:'ok',active:'ok',connected:'ok',ok:'ok',verified:'ok',published:'ok',
@@ -1054,7 +1195,10 @@ const PANE_TITLES={
   moderation:'مودریشن',helpers:'همکاری با ما',chains:'زمان‌بندی و زنجیره ارسال',
   quota:'اعتبار و سهمیه',links:'لینک‌ها و عضویت',gaps:'گسست‌های پیام',
   metrics:'متریک‌ها',audit:'گزارش‌ها و تاریخچه',subbots:'ربات‌های مشتری',
-  onboarding:'جذب مشترک',routes:'مدیریت فوروارد'
+  onboarding:'جذب مشترک',routes:'مدیریت فوروارد',
+  mcc:'داشبورد عضویت',"mcc-bots":'فهرست ربات‌ها',"mcc-groups":'فهرست گروه‌ها',
+  "mcc-matrix":'ماتریس عضویت',"mcc-tasks":'مرکز تخصیص',
+  "mcc-analytics":'تحلیل همکاری',"mcc-errors":'مرکز خطاها'
 };
 function showPane(name){
   if(!PANE_TITLES[name]) name='overview';
@@ -1074,6 +1218,7 @@ function showPane(name){
   const box=document.getElementById('content');
   if(box) box.scrollTop=0;
   if(window.location.hash!=='#'+name) history.replaceState(null,'','#'+name);
+  if(name.indexOf('mcc')===0) loadMcc(name);
 }
 
 function fillSelect(id,items,valueKey,labelKey,emptyLabel){
@@ -1118,6 +1263,7 @@ async function refresh(){
   try{
     S.data=await api('/api/console');
     renderAll();
+    if((S.pane||'').indexOf('mcc')===0) loadMcc(S.pane);
     if(dot) dot.className='dot';
     const stamp=document.getElementById('lastUpdate');
     if(stamp) stamp.textContent='آخرین به‌روزرسانی: '+new Date().toLocaleTimeString('fa-IR');
@@ -1796,6 +1942,309 @@ function renderRoutes(d){
     }).join(''):emptyRow(7);
   }
 }
+
+/* --------------------------------------------- membership command center */
+const MCC_PANE_VIEW={'mcc':'summary','mcc-bots':'bots','mcc-groups':'groups',
+  'mcc-matrix':'matrix','mcc-tasks':'tasks','mcc-analytics':'analytics',
+  'mcc-errors':'errors'};
+const MCC_CELL_TONE={verified:'ok',missing:'bad',bot_removed:'bad',unknown:'warn',
+  unaddable:'warn',needs_review:'warn'};
+function mccValue(id){const el=document.getElementById(id);return el?String(el.value||''):'';}
+function mccAllow(){
+  const box=document.getElementById('mccAllowTelegram');
+  return !!(box&&box.checked);
+}
+function mccQuery(view){
+  const params=new URLSearchParams();params.set('view',view);
+  if(view==='bots'){params.set('search',mccValue('mccBotSearch'));params.set('state',mccValue('mccBotState')||'all');}
+  if(view==='groups'){params.set('search',mccValue('mccGroupSearch'));params.set('status',mccValue('mccGroupStatus')||'all');params.set('only',mccValue('mccGroupOnly')||'all');}
+  if(view==='matrix'){params.set('search',mccValue('mccMatrixSearch'));params.set('only',mccValue('mccMatrixOnly')||'all');}
+  if(view==='tasks'){params.set('search',mccValue('mccTaskSearch'));params.set('status',mccValue('mccTaskStatus')||'active');}
+  if(view==='errors'){params.set('search',mccValue('mccErrorSearch'));params.set('kind',mccValue('mccErrorKind')||'all');}
+  return params.toString();
+}
+function mccKpi(label,value,tone){
+  return '<div class="kpi '+(tone||'')+'"><span>'+esc(label)+'</span><b>'+num(value)+'</b></div>';
+}
+function mccCell(status,label,title){
+  const tone=MCC_CELL_TONE[status]||'muted';
+  const text=label||status||'—';
+  return '<span class="badge '+tone+'" title="'+attr(title||'')+'">'+esc(text)+'</span>';
+}
+async function loadMcc(pane){
+  const view=MCC_PANE_VIEW[pane]; if(!view) return;
+  let data={};
+  try{ data=await api('/api/membership?'+mccQuery(view)); }
+  catch(err){ toast('دریافت دادهٔ عضویت ناموفق: '+(err&&err.message?err.message:err),'bad'); return; }
+  S.mcc=data;
+  if(view==='summary') renderMccSummary(data);
+  if(view==='bots') renderMccBots(data);
+  if(view==='groups') renderMccGroups(data);
+  if(view==='matrix') renderMccMatrix(data);
+  if(view==='tasks') renderMccTasks(data);
+  if(view==='analytics') renderMccAnalytics(data);
+  if(view==='errors') renderMccErrors(data);
+}
+function renderMccSummary(data){
+  const s=data.summary||{};
+  const box=document.getElementById('mccKpis');
+  if(!box) return;
+  box.innerHTML=[
+    mccKpi('گروه‌ها (کل)',s.groups_total),
+    mccKpi('ربات‌های فعال',s.bots_active,'purple'),
+    mccKpi('عضویت‌های موردنیاز',s.memberships_required),
+    mccKpi('تأییدشده',s.memberships_verified,'ok'),
+    mccKpi('ناقص',s.memberships_missing,'bad'),
+    mccKpi('نامشخص',s.memberships_unknown,'warn'),
+    mccKpi('گروه‌های مشکل‌دار',s.problem_groups,'bad'),
+    mccKpi('مأموریت‌های فعال',s.missions_active,'warn'),
+    mccKpi('مأموریت‌های تکمیل‌شده',s.missions_completed,'ok'),
+    mccKpi('همکاران فعال',s.helpers_active,'purple')
+  ].join('');
+  const note=document.getElementById('mccSummaryNote');
+  if(note){
+    note.textContent=(s.note||'')+' گروه فعال: '+num(s.groups_enabled)+' | ربات کل: '+num(s.bots_total)+
+      ' | گروه تکمیل‌شده: '+num(s.groups_completed)+' | گزارش باز: '+num(s.open_reports)+
+      ' | همکار کل: '+num(s.helpers_total)+(s.generated_at?(' | '+timeText(s.generated_at)):'');
+  }
+  const problem=document.getElementById('navMccProblem');
+  if(problem) problem.textContent=num(s.problem_groups);
+  const errors=document.getElementById('navMccErrors');
+  if(errors) errors.textContent=num((s.memberships_missing||0)+(s.memberships_unknown||0));
+}
+function renderMccBots(data){
+  const body=document.getElementById('mccBotBody'); if(!body) return;
+  const items=rows(data.rows);
+  const count=document.getElementById('mccBotCount');
+  if(count) count.textContent=num(items.length)+' از '+num(data.total||0)+' ربات';
+  body.innerHTML=items.length?items.map(function(b){
+    const tokenState=b.token_state==='ok'?badge('ok','سالم'):(b.token_state==='invalid'?badge('bad','نامعتبر'):badge('muted','بررسی‌نشده'));
+    const name='@'+esc(b.username||('id:'+(b.account_id||b.id)))+(b.title?'<span class="sub sub-fa">'+esc(b.title)+'</span>':'');
+    return '<tr><td>'+name+'</td>'+
+      '<td>'+(b.active?badge('ok','فعال'):badge('muted','غیرفعال'))+'</td>'+
+      '<td>'+tokenState+'</td>'+
+      '<td class="mono">'+num(b.groups_verified)+' / '+num(b.groups_missing)+' / '+num(b.groups_unknown)+
+        '<span class="sub">تأیید / ناقص / نامشخص</span></td>'+
+      '<td><span class="sub">'+esc((b.last_error||'—').slice(0,80))+'</span></td>'+
+      '<td class="mono">'+esc(timeText(b.last_checked_at))+'</td>'+
+      '<td class="actions">'+
+        '<button class="btn sm" data-mcc="bot-label" data-account="'+attr(b.account_id||'')+'">ویرایش نام</button>'+
+        '<button class="btn sm" data-mcc="bot-toggle" data-id="'+attr(b.id)+'" data-active="'+(b.active?'0':'1')+'">'+(b.active?'غیرفعال':'فعال')+'</button>'+
+        '<button class="btn sm" data-mcc="bot-check" data-id="'+attr(b.id)+'">بررسی توکن</button>'+
+        '<button class="btn sm" data-mcc="bot-test" data-id="'+attr(b.id)+'">تست اتصال</button>'+
+      '</td></tr>';
+  }).join(''):emptyRow(7);
+}
+function renderMccGroups(data){
+  const body=document.getElementById('mccGroupBody'); if(!body) return;
+  const items=rows(data.rows);
+  const count=document.getElementById('mccGroupCount');
+  if(count) count.textContent=num(items.length)+' گروه';
+  body.innerHTML=items.length?items.map(function(g){
+    const missing=rows(g.missing_bots).map(function(b){return '@'+b.username;}).join('، ');
+    return '<tr><td><b>'+esc(g.title)+'</b><span class="sub">'+esc(g.external_id)+'</span></td>'+
+      '<td>'+badge(g.complete?'ok':'warn',g.status_fa||'—')+'</td>'+
+      '<td>'+(g.assignable?badge('ok','قابل‌افزودن'):badge('bad','بدون راه ورود'))+'</td>'+
+      '<td class="mono">'+num(g.bots_verified)+' / '+num(g.bots_total)+'</td>'+
+      '<td><span class="sub">'+esc(missing||'—')+'</span></td>'+
+      '<td class="mono">'+num(g.reports_open)+'</td>'+
+      '<td>'+esc(g.assigned_helper||'—')+'</td>'+
+      '<td class="actions">'+
+        '<button class="btn sm" data-mcc="group-recheck" data-id="'+attr(g.id)+'">بررسی دستی</button>'+
+        '<button class="btn sm" data-mcc="group-toggle" data-id="'+attr(g.id)+'" data-enabled="'+(g.enabled?'0':'1')+'">'+(g.enabled?'غیرفعال':'فعال')+'</button>'+
+        '<button class="btn sm" data-mcc="group-edit" data-id="'+attr(g.id)+'">ویرایش</button>'+
+      '</td></tr>';
+  }).join(''):emptyRow(8);
+}
+function renderMccMatrix(data){
+  const head=document.getElementById('mccMatrixHead');
+  const body=document.getElementById('mccMatrixBody');
+  if(!head||!body) return;
+  const columns=rows(data.columns);
+  const items=rows(data.rows);
+  const count=document.getElementById('mccMatrixCount');
+  if(count) count.textContent=num(items.length)+' گروه × '+num(columns.length)+' ربات';
+  head.innerHTML='<tr><th>گروه</th>'+columns.map(function(c){
+    return '<th>@'+esc(c.username||('id:'+c.id))+'</th>';
+  }).join('')+'<th>وضعیت گروه</th></tr>';
+  if(!columns.length){
+    body.innerHTML='<tr><td colspan="2" class="empty">هیچ ربات فعالی ثبت نشده است؛ ماتریس معنایی ندارد.</td></tr>';
+    return;
+  }
+  body.innerHTML=items.length?items.map(function(row){
+    return '<tr><td><b>'+esc(row.title)+'</b><span class="sub">'+esc(row.external_id)+'</span></td>'+
+      rows(row.cells).map(function(cell){
+        return '<td>'+mccCell(cell.status,cell.status_fa,cell.error||cell.source||'')+'</td>';
+      }).join('')+
+      '<td>'+badge(row.bots_verified===row.bots_total?'ok':'warn',row.status_fa||'—')+'</td></tr>';
+  }).join(''):emptyRow(columns.length+2);
+}
+function renderMccTasks(data){
+  const body=document.getElementById('mccTaskBody'); if(!body) return;
+  const items=rows(data.rows);
+  const counts=data.counts||{};
+  const count=document.getElementById('mccTaskCount');
+  if(count) count.textContent=num(items.length)+' مأموریت | فعال '+num(counts.active)+' | تکمیل '+num(counts.completed)+' | منقضی '+num(counts.expired);
+  body.innerHTML=items.length?items.map(function(t){
+    const open=['assigned','in_progress','needs_review'].indexOf(t.status)>=0;
+    const actions=open?(
+      '<button class="btn sm" data-mcc="task-release" data-id="'+attr(t.id)+'">آزادسازی</button>'+
+      '<input type="number" class="mcc-helper" min="1" placeholder="شناسهٔ همکار" style="width:100px" aria-label="شناسهٔ همکار برای تخصیص مجدد">'+
+      '<button class="btn sm" data-mcc="task-reassign" data-id="'+attr(t.id)+'">تخصیص مجدد</button>'+
+      '<button class="btn sm primary" data-mcc="task-approve" data-id="'+attr(t.id)+'">تأیید</button>'+
+      '<button class="btn sm danger" data-mcc="task-reject" data-id="'+attr(t.id)+'">رد</button>'
+    ):(
+      '<button class="btn sm" data-mcc="helper-load" data-helper="'+attr(t.helper_id)+'">سابقه</button>'
+    );
+    return '<tr><td class="mono">'+num(t.id)+'</td>'+
+      '<td><b>'+esc(t.title)+'</b><span class="sub">'+esc(t.external_id)+'</span></td>'+
+      '<td>'+esc(t.helper||'—')+'<span class="sub">'+esc(t.telegram_user_id||'')+'</span></td>'+
+      '<td>'+badge(t.status==='completed'?'ok':(t.status==='expired'||t.status==='failed'?'bad':'warn'),t.status_fa||t.status)+'</td>'+
+      '<td class="mono">'+esc(rows(t.bots).map(function(b){return '@'+b;}).join(' '))+'</td>'+
+      '<td class="mono">'+esc(timeText(t.assigned_at))+'<span class="sub">تا '+esc(timeText(t.expires_at))+'</span></td>'+
+      '<td><span class="sub">'+esc((t.last_error||'—').slice(0,80))+'</span></td>'+
+      '<td class="actions">'+actions+'</td></tr>';
+  }).join(''):emptyRow(8);
+}
+function renderMccAnalytics(data){
+  const box=document.getElementById('mccAnalyticsKpis');
+  if(box){
+    box.innerHTML=[
+      mccKpi('گروه‌های تکمیل‌شده',data.groups_completed,'ok'),
+      mccKpi('ربات‌های تأییدشده',data.bots_added_cells,'purple'),
+      mccKpi('نرخ موفقیت',data.success_rate,'ok'),
+      mccKpi('میانگین دقیقهٔ تکمیل',data.avg_minutes),
+      mccKpi('مأموریت رهاشده',data.tasks_abandoned,'bad'),
+      mccKpi('گزارش ردشده (اشتباه)',data.reports_dismissed,'warn'),
+      mccKpi('گزارش پذیرفته‌شده',data.reports_accepted,'warn'),
+      mccKpi('گزارش باز',data.reports_open,'warn')
+    ].join('');
+  }
+  const body=document.getElementById('mccAnalyticsBody');
+  if(!body) return;
+  const items=rows(data.helpers);
+  body.innerHTML=items.length?items.map(function(h){
+    return '<tr><td>'+esc(h.name)+'<span class="sub mono">#'+esc(h.id)+'</span></td>'+
+      '<td>'+statusBadge(h.status)+'</td><td class="mono">'+num(h.completed)+'</td>'+
+      '<td class="mono">'+num(h.rejected)+'</td>'+
+      '<td class="mono">'+esc(timeText(h.last_active_at))+'</td></tr>';
+  }).join(''):emptyRow(5);
+}
+function renderMccErrors(data){
+  const body=document.getElementById('mccErrorBody'); if(!body) return;
+  const items=rows(data.rows);
+  const count=document.getElementById('mccErrorCount');
+  if(count) count.textContent=num(items.length)+' خطا';
+  body.innerHTML=items.length?items.map(function(e){
+    return '<tr><td class="mono">'+esc(timeText(e.created_at))+'</td>'+
+      '<td>'+esc(e.type_fa)+'</td><td>'+esc(e.group)+'</td>'+
+      '<td>'+esc(e.bot)+'</td><td>'+badge(MCC_CELL_TONE[e.status]||'muted',e.status_fa)+'</td>'+
+      '<td class="mono">'+esc(e.error_code||'—')+'</td>'+
+      '<td><span class="sub">'+esc((e.error||'—').slice(0,110))+'</span></td></tr>';
+  }).join(''):emptyRow(7);
+}
+async function mccAct(action,btn){
+  await guard(btn,async function(){
+    const d=btn.dataset||{};
+    if(action==='reload'){await loadMcc(S.pane);return;}
+    if(action==='bot-label'){
+      const label=prompt('نام نمایشی تازهٔ ربات:');
+      if(!label) return;
+      await post('/api/console/membership-bot-label',{account_id:Number(d.account),label:label});
+      toast('نام ربات ذخیره شد','ok');await loadMcc('mcc-bots');return;
+    }
+    if(action==='bot-toggle'){
+      await post('/api/console/membership-bot-toggle',{bot_id:Number(d.id),active:d.active==='1'});
+      toast('وضعیت ربات تغییر کرد','ok');await loadMcc('mcc-bots');return;
+    }
+    if(action==='bot-check'||action==='bot-test'){
+      const r=await post('/api/console/membership-'+action,{bot_id:Number(d.id),allow_telegram:mccAllow()});
+      const res=r.result||{};
+      if(!res.ran){toast(res.reason||'اجرا نشد','warn');return;}
+      toast(res.ok?('توکن سالم است'+(res.username?(' (@'+res.username+')'):'')):('توکن نامعتبر: '+(res.error||'دلیل نامشخص')),res.ok?'ok':'bad');
+      await loadMcc('mcc-bots');return;
+    }
+    if(action==='group-recheck'){
+      const r=await post('/api/console/membership-group-recheck',{group_id:Number(d.id),allow_telegram:mccAllow()});
+      const res=r.result||{};
+      if(!res.ran){toast(res.reason||'اجرا نشد','warn');return;}
+      const out=res.result||{};
+      toast('بررسی انجام شد: تأیید '+num(out.verified)+' | ناقص '+num(out.missing)+' | نامشخص '+num(out.unknown),'ok');
+      await loadMcc('mcc-groups');return;
+    }
+    if(action==='group-toggle'){
+      await post('/api/console/membership-group-toggle',{group_id:Number(d.id),enabled:d.enabled==='1'});
+      toast('وضعیت گروه تغییر کرد','ok');await loadMcc('mcc-groups');return;
+    }
+    if(action==='group-edit'){
+      const title=prompt('عنوان تازهٔ گروه (خالی = بدون تغییر):');
+      if(title===null) return;
+      const link=prompt('لینک دعوت تازه (خالی = بدون تغییر):');
+      const payload={group_id:Number(d.id)};
+      if(title.trim()) payload.title=title.trim();
+      if(link!==null && link.trim()) payload.invite_link=link.trim();
+      if(Object.keys(payload).length===1){toast('هیچ تغییری داده نشد','warn');return;}
+      await post('/api/console/membership-group-update',payload);
+      toast('گروه به‌روز‌رسانی شد','ok');await loadMcc('mcc-groups');return;
+    }
+    if(action==='task-release'){
+      if(!confirm('این مأموریت آزاد شود و گروه به صف برگردد؟')) return;
+      await post('/api/console/membership-task-release',{task_id:Number(d.id)});
+      toast('مأموریت آزاد شد','ok');await loadMcc('mcc-tasks');return;
+    }
+    if(action==='task-reassign'){
+      const input=btn.parentElement?btn.parentElement.querySelector('.mcc-helper'):null;
+      const helperId=Number(input?input.value:0);
+      if(!helperId){toast('شناسهٔ عددی همکار را وارد کن','warn');return;}
+      await post('/api/console/membership-task-reassign',{task_id:Number(d.id),helper_id:helperId});
+      toast('مأموریت به همکار تازه تخصیص یافت','ok');await loadMcc('mcc-tasks');return;
+    }
+    if(action==='task-approve'){
+      if(!confirm('این مأموریت تأیید شود؟ عضویت همهٔ ربات‌ها «تأیید دستی مدیر» ثبت می‌شود.')) return;
+      await post('/api/console/membership-task-approve',{task_id:Number(d.id)});
+      toast('مأموریت تأیید شد','ok');await loadMcc('mcc-tasks');return;
+    }
+    if(action==='task-reject'){
+      const note=prompt('دلیل رد مأموریت (اختیاری):')||'';
+      await post('/api/console/membership-task-reject',{task_id:Number(d.id),note:note});
+      toast('مأموریت رد شد','warn');await loadMcc('mcc-tasks');return;
+    }
+    if(action==='helper-load'){
+      const id=Number(d.helper||mccValue('mccHelperId'));
+      const box=document.getElementById('mccHelperPanel');
+      if(!id){toast('شناسهٔ همکار را وارد کن','warn');return;}
+      const data=await api('/api/membership?view=helper&helper_id='+encodeURIComponent(id));
+      if(!box) return;
+      const h=data.helper||{};
+      box.textContent='همکار: '+(h.name||'—')+' | وضعیت: '+(h.status||'—')+
+        ' | تکمیل: '+num(h.completed)+' | رد: '+num(h.rejected)+
+        ' | مأموریت‌ها: '+num(rows(data.tasks).length)+' | گزارش‌ها: '+num(rows(data.reports).length);
+      return;
+    }
+  });
+}
+document.addEventListener('click',function(e){
+  if(!e.target||!e.target.closest) return;
+  const btn=e.target.closest('[data-mcc]');
+  if(btn) mccAct(btn.dataset.mcc,btn);
+});
+document.addEventListener('submit',function(e){
+  const form=e.target;
+  if(!form||form.getAttribute('data-form')!=='mcc-bot-add') return;
+  e.preventDefault();
+  guard(form.querySelector('button[type=submit]'),async function(){
+    const name=String(form.elements.namedItem('name').value||'').trim();
+    const token=String(form.elements.namedItem('token').value||'').trim();
+    if(!name||!token){toast('نام و توکن ربات را وارد کن','warn');return;}
+    const r=await post('/api/console/membership-bot-add',{name:name,token:token,allow_telegram:mccAllow()});
+    const res=r.result||{};
+    form.reset();
+    if(!res.ran){toast((res.reason||'اجرا نشد')+'؛ ربات تأییدنشده ذخیره شد','warn');}
+    else if(res.bot&&res.bot.verified){toast('ربات افزوده و تأیید شد','ok');}
+    else{toast('ربات ذخیره شد ولی تأیید نشد: '+((res.bot&&res.bot.error)||'دلیل نامشخص'),'warn');}
+    await loadMcc('mcc-bots');
+  });
+});
 
 async function loadGroups(){
   const customer=document.getElementById('groupCustomer');
