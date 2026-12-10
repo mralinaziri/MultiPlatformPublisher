@@ -49,7 +49,7 @@ from .core import (
 )
 from .core.ttl import delivery_ttl_hours
 from .customers import CustomerService, PaymentService, PlansService
-from .cooperation import BotMembershipVerifier, CooperationService
+from .cooperation import BotMembershipVerifier, CooperationHealth, CooperationService
 from .customers.helpers import HelperService
 from .customers.onboarding import OnboardingService
 from .database import (
@@ -311,6 +311,14 @@ class App:
             self.credentials,
             api_base=config.telegram.api_base,
             proxy_url=resolve_proxy_url(config.telegram.proxy_url),
+        )
+        # The matrix asks this verifier for every cell; assigning it here keeps
+        # the service constructible without a network stack (tests do that).
+        self.cooperation.verifier = self.cooperation_verifier
+        # Periodic pass: release expired missions and scan the groups that are
+        # due, so a silent queue never keeps a group locked (phase-0 risk #2).
+        self.cooperation_health = CooperationHealth(
+            self.cooperation, self.cooperation.matrix
         )
         try:
             self.cooperation.sync_bots()
@@ -3093,6 +3101,12 @@ class App:
                     await asyncio.to_thread(self.onboarding.verify_due)
                 except Exception:
                     log.exception("onboarding re-verification failed")
+                # Cooperation: expired missions go back to the queue even when
+                # nobody asks, and due groups are re-checked by the Bot API.
+                try:
+                    await asyncio.to_thread(self.cooperation_health.tick)
+                except Exception:
+                    log.exception("cooperation health tick failed")
                 if report["rolled"]:
                     log.info("rolled %d customer quota periods", report["rolled"])
                 if report["reminders"]:

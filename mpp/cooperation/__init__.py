@@ -7,29 +7,49 @@ only marks the task done after the Bot API confirms those bots are inside.
 
 Everything lives in its own ``coop_*`` tables, so the forwarding engine, the
 HELP-2026 helper queue and the customer module are untouched.
+
+Phase 2 adds the membership engine: the group x bot matrix
+(``bot_group_memberships``), its append-only history (``membership_checks``),
+change events (``membership_events``), a priority-scored hand-out and a periodic
+health pass that releases expired missions without a volunteer asking.
 """
 
+from .health import CooperationHealth
+from .matrix import MembershipMatrix, upsert_presence
 from .models import (
+    CELL_STATUSES,
     COOP_MODELS,
+    BotGroupMembership,
     CooperationBot,
     CooperationEvent,
     CooperationGroup,
     CooperationGroupBot,
     CooperationHelper,
     CooperationTask,
+    MembershipCheck,
+    MembershipEvent,
+    id_kind_of,
 )
 from .service import CooperationError, CooperationService
 from .verifier import BotMembershipVerifier
 
 __all__ = [
+    "BotGroupMembership",
     "BotMembershipVerifier",
+    "CELL_STATUSES",
     "COOP_MODELS",
     "CooperationBot",
     "CooperationError",
     "CooperationEvent",
     "CooperationGroup",
     "CooperationGroupBot",
+    "CooperationHealth",
     "CooperationHelper",
     "CooperationService",
     "CooperationTask",
+    "MembershipCheck",
+    "MembershipEvent",
+    "MembershipMatrix",
+    "id_kind_of",
+    "upsert_presence",
 ]

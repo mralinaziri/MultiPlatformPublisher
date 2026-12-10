@@ -20,15 +20,20 @@ from sqlalchemy.exc import IntegrityError
 
 from ..database.clock import utcnow
 from ..database.models import Account, Bot, Destination, Setting
+from . import distribution
+from .matrix import MembershipMatrix, upsert_presence
 from .models import (
     BOT_STATUSES,
     OPEN_TASK_STATUSES,
+    BotGroupMembership,
     CooperationBot,
     CooperationEvent,
     CooperationGroup,
     CooperationGroupBot,
     CooperationHelper,
     CooperationTask,
+    MembershipCheck,
+    id_kind_of,
 )
 
 log = logging.getLogger(__name__)
@@ -43,6 +48,24 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "task_timeout_minutes": 60,
     # Anti-spam: the same Telegram user cannot ask again this fast.
     "request_cooldown_seconds": 3,
+    # --- phase 2: matrix + distribution ---------------------------------
+    # How often one group is re-checked by the scheduled scan.
+    "check_interval_hours": 24,
+    # Bot API calls per minute for membership checks (rate limit).
+    "scan_budget_per_minute": 60,
+    # How many groups one maintenance tick may scan.
+    "scan_groups_per_tick": 20,
+    # Fairness caps for one volunteer.
+    "max_open_tasks_per_helper": 2,
+    "max_daily_tasks": 10,
+    # Priority weights (phase 1 table). Tunable without a code change.
+    "w_missing_bots": 30.0,
+    "w_priority": 20.0,
+    "w_difficulty": 10.0,
+    "w_staleness": 10.0,
+    "w_wait": 15.0,
+    "w_reports": -25.0,
+    "w_helper_history": 10.0,
 }
 
 STATUS_LABELS_FA: dict[str, str] = {
@@ -58,8 +81,48 @@ STATUS_LABELS_FA: dict[str, str] = {
 }
 
 
+def _as_datetime(value: Any) -> datetime | None:
+    """SQLite hands back strings for some queries; take either form."""
+    if value is None or isinstance(value, datetime):
+        return value
+    try:
+        return datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
 class CooperationError(ValueError):
     """Owner- or volunteer-facing validation error."""
+
+
+class _VerifierProxy:
+    """The matrix asks whoever is attached right now.
+
+    The verifier is injected by ``App`` (and by tests), so the matrix is built
+    once and still sees the current object.
+    """
+
+    def __init__(self, service: "CooperationService") -> None:
+        self._service = service
+
+    def _target(self):
+        verifier = self._service.verifier
+        if verifier is None:
+            raise CooperationError(
+                "بررسی عضویت ممکن نیست: بررسی‌کنندهٔ تلگرام تنظیم نشده است"
+            )
+        return verifier
+
+    def verify_bot(self, external_id: str, bot: dict[str, Any]) -> dict[str, Any]:
+        target = self._target()
+        richer = getattr(target, "verify_bot", None)
+        if callable(richer):
+            return richer(external_id, bot)
+        answer = (target.verify_group(external_id, [bot]) or {}).get(int(bot["id"]))
+        return dict(answer or {"status": "unknown", "error": "پاسخی نیامد"})
+
+    def verify_group(self, external_id: str, bots: list[dict[str, Any]]):
+        return self._target().verify_group(external_id, bots)
 
 
 class CooperationService:
@@ -67,6 +130,11 @@ class CooperationService:
         self.db = db
         self.state = state
         self.clock = clock or utcnow
+        # Set by ``App`` right after construction (and by tests that need it).
+        self.verifier = None
+        self.matrix = MembershipMatrix(
+            db, _VerifierProxy(self), clock=self.clock, settings=self.setting
+        )
 
     # ------------------------------------------------------------- plumbing
     def _now(self) -> datetime:
@@ -232,6 +300,9 @@ class CooperationService:
                             enabled=bool(destination.enabled),
                             status="waiting",
                             source="helper_pool",
+                            id_kind=id_kind_of(
+                                external_id, str(destination.invite_link or "")
+                            ),
                         )
                     )
                     imported += 1
@@ -240,6 +311,11 @@ class CooperationService:
                         group.title = str(destination.title or group.title)
                     if not group.invite_link and destination.invite_link:
                         group.invite_link = str(destination.invite_link)
+                    # The owner may have added an invite link since the import:
+                    # the kind is re-derived so the group can become workable.
+                    group.id_kind = id_kind_of(
+                        group.external_id, group.invite_link or ""
+                    )
                     if group.deleted_at is not None:
                         # The owner put it back in the forwarding panel list.
                         group.deleted_at = None
@@ -287,6 +363,9 @@ class CooperationService:
                     enabled=True,
                     status="waiting",
                     source=str(row.get("source") or "panel"),
+                    id_kind=id_kind_of(
+                        external_id, str(row.get("invite_link") or "")
+                    ),
                 )
                 session.add(group)
                 session.commit()
@@ -310,6 +389,7 @@ class CooperationService:
                 group.title = title.strip()[:512] or group.external_id
             if invite_link is not None:
                 group.invite_link = invite_link.strip()
+            group.id_kind = id_kind_of(group.external_id, group.invite_link or "")
             session.commit()
             row = self._group_row(group, session)
         self._audit(actor, "coop_group_updated", "group", group_id,
@@ -363,6 +443,9 @@ class CooperationService:
             if reset_presence:
                 session.query(CooperationGroupBot).filter(
                     CooperationGroupBot.group_id == group.id
+                ).delete(synchronize_session=False)
+                session.query(BotGroupMembership).filter(
+                    BotGroupMembership.group_id == group.id
                 ).delete(synchronize_session=False)
             group.enabled = True
             group.assigned_helper_id = None
@@ -469,13 +552,15 @@ class CooperationService:
     def _presence(self, session, group_ids: list[int]) -> dict[tuple[int, int], str]:
         if not group_ids:
             return {}
+        # Canonical cell table since migration 32. A missing row means "never
+        # checked", which counts as not verified: the group stays incomplete.
         rows = (
             session.query(
-                CooperationGroupBot.group_id,
-                CooperationGroupBot.bot_id,
-                CooperationGroupBot.status,
+                BotGroupMembership.group_id,
+                BotGroupMembership.bot_id,
+                BotGroupMembership.status,
             )
-            .filter(CooperationGroupBot.group_id.in_(group_ids))
+            .filter(BotGroupMembership.group_id.in_(group_ids))
             .all()
         )
         return {(int(g), int(b)): str(status) for g, b, status in rows}
@@ -493,19 +578,67 @@ class CooperationService:
         return not self._missing_bots(session, group_id, bots)
 
     def _free_group_ids(self, session, limit: int = 25) -> list[int]:
+        """Free groups, best first, ordered by the phase-2 priority score.
+
+        A group qualifies only when it is enabled, has no open task, is not
+        completed and has a way in (username or invite link). A group whose bots
+        are all verified is left alone, so an existing membership is never handed
+        out again as work.
+        """
         rows = session.execute(
             text(
-                "SELECT g.id FROM coop_groups g "
+                "SELECT g.id, g.priority, g.difficulty, g.created_at, g.last_checked_at, "
+                "  (SELECT COUNT(*) FROM coop_bots b WHERE b.active = 1) AS total_bots, "
+                "  (SELECT COUNT(*) FROM coop_bots b WHERE b.active = 1 AND NOT EXISTS ("
+                "     SELECT 1 FROM bot_group_memberships m "
+                "     WHERE m.group_id = g.id AND m.bot_id = b.id AND m.status = 'verified'"
+                "  )) AS missing_bots "
+                "FROM coop_groups g "
                 "WHERE g.enabled = 1 AND g.deleted_at IS NULL "
                 "AND g.status IN ('waiting','failed') "
+                "AND g.id_kind IN ('username','chat_id') "
                 "AND NOT EXISTS ("
                 "  SELECT 1 FROM coop_tasks t WHERE t.group_id = g.id "
                 "  AND t.status IN ('assigned','in_progress','needs_review')"
-                ") ORDER BY RANDOM() LIMIT :limit"
+                ")"
+                "LIMIT :scan"
             ),
-            {"limit": int(limit)},
+            {"scan": max(int(limit) * 8, 50)},
         ).fetchall()
-        return [int(row[0]) for row in rows]
+        now = self._now()
+        candidates: list[distribution.Candidate] = []
+        for row in rows:
+            missing = int(row[6] or 0)
+            total = int(row[5] or 0)
+            if not total or not missing:
+                continue
+            waited = _as_datetime(row[3])
+            checked = _as_datetime(row[4])
+            candidates.append(
+                distribution.Candidate(
+                    group_id=int(row[0]),
+                    missing_bots=missing,
+                    total_bots=total,
+                    priority=int(row[1] or 0),
+                    difficulty=int(row[2] or 1),
+                    stale_hours=(
+                        max(0.0, (now - checked).total_seconds() / 3600.0)
+                        if checked is not None else 168.0
+                    ),
+                    wait_hours=(
+                        max(0.0, (now - waited).total_seconds() / 3600.0)
+                        if waited is not None else 0.0
+                    ),
+                    # Reports arrive in phase 3; until then nothing pushes a
+                    # group down for a claim nobody has made.
+                    open_reports=0,
+                )
+            )
+        weights = {
+            key: self.setting(key) for key in distribution.DEFAULT_WEIGHTS
+        }
+        ordered = distribution.order(candidates, weights)
+        return [candidate.group_id for candidate in ordered[: int(limit)]]
 
     def _assign(self, helper_id: int, *, actor: str = "helper",
                 exclude_group_id: int | None = None) -> dict[str, Any] | None:
@@ -515,6 +648,11 @@ class CooperationService:
         concurrent insert raises ``IntegrityError`` and the loop simply tries
         the next random group.
         """
+        # The cap also holds on the path that hands out the next mission right
+        # after a successful check: a volunteer with an open mission gets none.
+        allowed, reason = self._helper_has_room(int(helper_id))
+        if not allowed:
+            return {"state": reason}
         bots_per_task = int(self.setting("bots_per_task"))
         timeout = int(self.setting("task_timeout_minutes"))
         for _attempt in range(12):
@@ -550,6 +688,7 @@ class CooperationService:
                 group = session.get(CooperationGroup, group_id)
                 if group is None:
                     continue
+                expires_at = self._now() + timedelta(minutes=timeout)
                 try:
                     task = CooperationTask(
                         group_id=group_id,
@@ -557,7 +696,19 @@ class CooperationService:
                         bot_ids_json=json.dumps([bot["id"] for bot in picked]),
                         status="assigned",
                         assigned_at=self._now(),
-                        deadline_at=self._now() + timedelta(minutes=timeout),
+                        # Both fields carry the same moment: ``expires_at`` is the
+                        # phase-2 name, ``deadline_at`` keeps older readers right.
+                        deadline_at=expires_at,
+                        expires_at=expires_at,
+                        score=distribution.score(
+                            distribution.Candidate(
+                                group_id=group_id,
+                                missing_bots=len(missing),
+                                total_bots=len(bots),
+                                priority=int(group.priority or 0),
+                                difficulty=int(group.difficulty or 1),
+                            )
+                        ),
                     )
                     session.add(task)
                     session.flush()
@@ -650,6 +801,9 @@ class CooperationService:
             session.commit()
         if open_id is not None and next_task:
             self._audit(actor, "coop_task_skipped", "task", open_id, {})
+        allowed, reason = self._helper_has_room(int(helper["id"]))
+        if not allowed:
+            return {"state": reason, "helper": helper}
         # The group the volunteer just handed back is not offered to them again
         # immediately: it goes to someone else, which is the whole point.
         outcome = self._assign(
@@ -662,6 +816,40 @@ class CooperationService:
             return {"state": "no_bots", "helper": helper}
         return {**outcome, "helper": helper}
 
+    def _helper_has_room(self, helper_id: int) -> tuple[bool, str]:
+        """Fairness caps: no hoarding, no queue of ten missions for one person."""
+        max_open = int(self.setting("max_open_tasks_per_helper") or 0)
+        max_daily = int(self.setting("max_daily_tasks") or 0)
+        day_start = self._now() - timedelta(hours=24)
+        with self.db.session() as session:
+            open_tasks = (
+                session.query(CooperationTask)
+                .filter(
+                    CooperationTask.helper_id == int(helper_id),
+                    CooperationTask.status.in_(OPEN_TASK_STATUSES),
+                )
+                .count()
+            )
+            completed_today = (
+                session.query(CooperationTask)
+                .filter(
+                    CooperationTask.helper_id == int(helper_id),
+                    CooperationTask.status == "completed",
+                    CooperationTask.finished_at >= day_start,
+                )
+                .count()
+            )
+            helper = session.get(CooperationHelper, int(helper_id))
+            status = helper.status if helper is not None else "active"
+        slot = distribution.HelperSlot(
+            helper_id=int(helper_id),
+            open_tasks=int(open_tasks),
+            completed_today=int(completed_today),
+            completed_total=int(helper.completed_tasks or 0) if helper else 0,
+            status=str(status or "active"),
+        )
+        return distribution.helper_allowed(slot, max_open=max_open, max_daily=max_daily)
+
     def release_expired(self) -> int:
         """Expire overdue tasks and put their groups back in the queue."""
         now = self._now()
@@ -671,14 +859,24 @@ class CooperationService:
                 session.query(CooperationTask)
                 .filter(
                     CooperationTask.status.in_(OPEN_TASK_STATUSES),
-                    CooperationTask.deadline_at.isnot(None),
-                    CooperationTask.deadline_at < now,
+                    (CooperationTask.expires_at.isnot(None))
+                    | (CooperationTask.deadline_at.isnot(None)),
                 )
                 .all()
             )
             for task in rows:
+                # The earlier of the two fields wins, so a mission edited by an
+                # older reader (``deadline_at`` only) still expires on time.
+                limits = [
+                    value for value in (task.expires_at, task.deadline_at)
+                    if value is not None
+                ]
+                if not limits or min(limits) >= now:
+                    continue
                 task.status = "expired"
                 task.finished_at = now
+                task.released_at = now
+                task.release_reason = "expired"
                 task.last_error = "مهلت انجام تمام شد"
                 group = session.get(CooperationGroup, task.group_id)
                 if group is not None and group.deleted_at is None and group.enabled:
@@ -759,25 +957,35 @@ class CooperationService:
                 status = str(outcome.get("status") or "")
                 if status not in BOT_STATUSES:
                     status = "unknown" if checked else "missing"
-                presence = (
-                    session.query(CooperationGroupBot)
-                    .filter(
-                        CooperationGroupBot.group_id == group_id,
-                        CooperationGroupBot.bot_id == int(bot["id"]),
+                cell_status = {
+                    "verified": "verified",
+                    "missing": "missing",
+                    "denied": "needs_review",
+                }.get(status, "unknown")
+                cell = upsert_presence(
+                    session,
+                    group_id=int(group_id),
+                    bot_id=int(bot["id"]),
+                    status=cell_status,
+                    source=source,
+                    error_code=str(outcome.get("error_code") or ""),
+                    error_text=str(outcome.get("error") or ""),
+                    now=now,
+                )
+                session.add(
+                    MembershipCheck(
+                        group_id=int(group_id),
+                        bot_id=int(bot["id"]),
+                        external_id=str(external_id)[:256],
+                        status=cell_status,
+                        source=source,
+                        error_code=str(outcome.get("error_code") or "")[:64],
+                        error_text=str(outcome.get("error") or "")[:300],
+                        attempt=int(cell.attempt_count or 1),
+                        created_at=now,
                     )
-                    .first()
                 )
-                if presence is None:
-                    presence = CooperationGroupBot(group_id=group_id, bot_id=int(bot["id"]))
-                    session.add(presence)
-                presence.status = "verified" if status == "verified" else (
-                    "missing" if status == "missing" else status
-                )
-                presence.checked_at = now
-                presence.checked_by = source
-                presence.note = str(outcome.get("error") or "")[:300]
                 if status == "verified":
-                    presence.verified_at = presence.verified_at or now
                     verified_ids.append(int(bot["id"]))
                 else:
                     pending.append(
@@ -865,22 +1073,28 @@ class CooperationService:
             now = self._now()
             bot_ids = [int(value) for value in json.loads(task.bot_ids_json or "[]")]
             for bot_id in bot_ids:
-                presence = (
-                    session.query(CooperationGroupBot)
-                    .filter(
-                        CooperationGroupBot.group_id == group.id,
-                        CooperationGroupBot.bot_id == bot_id,
-                    )
-                    .first()
+                # An owner approval is an explicit action, recorded as such: the
+                # matrix shows where the verdict came from.
+                upsert_presence(
+                    session,
+                    group_id=int(group.id),
+                    bot_id=int(bot_id),
+                    status="verified",
+                    source=actor,
+                    error_text="تأیید دستی مدیر",
+                    now=now,
                 )
-                if presence is None:
-                    presence = CooperationGroupBot(group_id=group.id, bot_id=bot_id)
-                    session.add(presence)
-                presence.status = "verified"
-                presence.verified_at = presence.verified_at or now
-                presence.checked_at = now
-                presence.checked_by = actor
-                presence.note = "تأیید دستی مدیر"
+                session.add(
+                    MembershipCheck(
+                        group_id=int(group.id),
+                        bot_id=int(bot_id),
+                        external_id=str(group.external_id or "")[:256],
+                        status="verified",
+                        source=actor,
+                        error_text="تأیید دستی مدیر",
+                        created_at=now,
+                    )
+                )
             task.status = "completed"
             task.finished_at = now
             task.last_error = None
@@ -953,6 +1167,15 @@ class CooperationService:
             "bots_total": len(bots),
             "bots_done": len(bots) - len(missing),
             "last_error": group.last_error or "",
+            # Phase 2: why a group can or cannot be handed out.
+            "id_kind": group.id_kind or "unknown",
+            "assignable": bool(missing) and (group.id_kind or "") in (
+                "username", "chat_id"
+            ),
+            "blocked": bool(missing),
+            "priority": int(group.priority or 0),
+            "difficulty": int(group.difficulty or 1),
+            "last_checked_at": group.last_checked_at,
         }
 
     def list_groups(self, *, status: str | None = None, search: str = "",
@@ -1098,6 +1321,37 @@ class CooperationService:
                 )
             return result
 
+    # ---------------------------------------------------------- phase 2: matrix
+    def scan_group(self, group_id: int, *, source: str = "owner") -> dict[str, Any]:
+        """One real membership pass for one group (Bot API, per-bot token)."""
+        return self.matrix.scan_group(int(group_id), source=source)
+
+    def scan_due(self, *, limit: int = 20, source: str = "scheduler") -> dict[str, Any]:
+        return self.matrix.scan_due(limit=int(limit), source=source)
+
+    def matrix_rows(self, *, limit: int = 200, only: str = "all") -> list[dict[str, Any]]:
+        return self.matrix.matrix(limit=int(limit), only=only)
+
+    def needs_fix(self, *, limit: int = 500) -> list[dict[str, Any]]:
+        """Groups no mission can be handed out for until the owner fixes them."""
+        return self.matrix.needs_fix(limit=int(limit))
+
+    def membership_counts(self) -> dict[str, Any]:
+        return self.matrix.counts()
+
+    def set_group_priority(self, group_id: int, priority: int,
+                           *, actor: str = "manager") -> dict[str, Any]:
+        with self.db.session() as session:
+            group = session.get(CooperationGroup, int(group_id))
+            if group is None or group.deleted_at is not None:
+                raise CooperationError("گروه پیدا نشد")
+            group.priority = max(0, min(100, int(priority)))
+            session.commit()
+            row = self._group_row(group, session)
+        self._audit(actor, "coop_group_priority", "group", group_id,
+                    {"priority": row["priority"]})
+        return row
+
     # ------------------------------------------------------------------ stats
     def stats(self) -> dict[str, Any]:
         self.release_expired()
@@ -1149,6 +1403,17 @@ class CooperationService:
                 "helpers": helpers,
                 "active_helpers": active_helpers,
                 "settings": self.settings(),
+                # Phase 2: what the matrix knows right now.
+                "needs_fix": len(self.matrix.needs_fix(limit=1000)),
+                "blocked": int(
+                    session.query(CooperationGroup)
+                    .filter(
+                        CooperationGroup.deleted_at.is_(None),
+                        CooperationGroup.status.in_(("waiting", "assigned", "in_progress")),
+                    )
+                    .count()
+                ),
+                "matrix": self.matrix.counts(),
             }
 
     def daily_report(self, days: int = 7) -> list[dict[str, Any]]:

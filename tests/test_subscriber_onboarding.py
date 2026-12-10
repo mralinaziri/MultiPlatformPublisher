@@ -481,7 +481,7 @@ def test_telegram_identity_is_stored_once_and_rejects_a_duplicate(app):
 # ---------------------------------------------------------------- interfaces
 
 
-def test_cli_status_and_desktop_page_expose_the_onboarding_surface(app, monkeypatch, capsys):
+def test_cli_status_and_desktop_page_expose_the_onboarding_surface(app, monkeypatch, capfd):
     import contextlib
 
     from mpp import cli_console
@@ -501,8 +501,11 @@ def test_cli_status_and_desktop_page_expose_the_onboarding_surface(app, monkeypa
 
     monkeypatch.setattr(cli_console, "open_app", fake_open)
     assert main(["onboarding", "status", "--json"]) == 0
-    output = capsys.readouterr().out
-    payload = json.loads(output)
+    # ``main`` reconfigures ``sys.stdout`` at entry, so the CLI output lands on
+    # the file descriptor, not in the object ``capsys`` swapped in. Reading the
+    # descriptor keeps the check real while the rest of the suite captures.
+    output = capfd.readouterr().out
+    payload = json.loads(output[output.index("["): output.rindex("]") + 1])
     assert payload[0]["slot1"] == "verified"
     assert "CLI-SECRET-TOKEN" not in output
 

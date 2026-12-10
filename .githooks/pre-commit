@@ -11,7 +11,11 @@ echo "pre-commit: security check"
 # 1) Paths that must never be staged, whatever their content.
 blocked_paths=$(git diff --cached --name-only --diff-filter=ACM | grep -Ei \
   '(^|/)\.env($|\.)|(^|/)\.env\.|(^|/)(secrets|credentials|private|private-config|sessions|runtime-data|customer-data|reports|backups|data|logs)/|\.session(-journal|-wal|-shm)?$|\.(key|pem|pfx|p12|jks|keystore|ppk|ovpn|kdbx|enc|db|sqlite3?)$|(^|/)id_(rsa|ed25519)|(^|/)\.(netrc|pgpass)$' \
-  | grep -v '^\.env\.example$' || true)
+  | grep -v '^\.env\.example$' \
+  | grep -vE '^docs/reports/mpp-[A-Za-z0-9._-]+\.md$' || true)
+# The single exception above is the owner's review/audit documents under
+# docs/reports/, which carry no operational data. Everything else under any
+# reports/ directory is still refused, and the content scan below still runs.
 
 if [ -n "$blocked_paths" ]; then
   echo "pre-commit: BLOCKED - sensitive path staged:" >&2
