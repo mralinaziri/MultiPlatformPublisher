@@ -25,6 +25,9 @@ from typing import Any
 
 from sqlalchemy import func
 
+from .cooperation import audit as coop_audit
+from .cooperation import scope as coop_scope
+from .cooperation.automation import SWITCHES, SmartQueue
 from .cooperation.models import (
     CELL_STATUSES_FA,
     OPEN_TASK_STATUSES,
@@ -77,7 +80,7 @@ BOT_STATE_FA: dict[str, str] = {
 # Read views the panel may ask for.
 VIEWS: tuple[str, ...] = (
     "summary", "bots", "groups", "matrix", "tasks", "analytics", "errors",
-    "helper",
+    "helper", "control", "health", "reputation", "audit", "recovery",
 )
 
 
@@ -165,27 +168,48 @@ class MembershipCommandCenter:
 
     # --------------------------------------------------------------- summary
     def summary(self) -> dict[str, Any]:
-        """Every counter of the main dashboard, from stored rows only."""
+        """Every counter of the main dashboard, from stored rows only.
+
+        Phase 5: while ``coop.domain_invite_only`` is on, every number here is
+        limited to the groups that carry an invite link. The rest stay stored
+        and are reported once as ``groups_out_of_scope``.
+        """
+        narrowed = coop_scope.invite_only(self.service)
         with self.app.db.session() as session:
-            groups = (
-                session.query(CooperationGroup.id, CooperationGroup.enabled)
+            all_groups = (
+                session.query(
+                    CooperationGroup.id,
+                    CooperationGroup.enabled,
+                    CooperationGroup.invite_link,
+                )
                 .filter(CooperationGroup.deleted_at.is_(None))
                 .all()
             )
-            group_ids = [int(row[0]) for row in groups]
-            enabled_ids = [int(row[0]) for row in groups if row[1]]
+            groups = [
+                (int(row[0]), bool(row[1]))
+                for row in all_groups
+                if not narrowed or (row[2] or "").strip()
+            ]
+            groups_all = len(all_groups)
+            group_ids = [group_id for group_id, _enabled in groups]
+            enabled_ids = [group_id for group_id, enabled in groups if enabled]
             bots = self._bots(session)
-            active_bot_ids = {bot["id"] for bot in bots if bot["active"]}
+            active_bot_ids = {
+                bot["id"] for bot in bots
+                if bot["active"] and bot["token_state"] != "invalid"
+            }
+            scoped = BotGroupMembership.group_id.in_(group_ids or [0])
             cells = {
                 (int(gid), int(bid)): str(status)
                 for gid, bid, status in session.query(
                     BotGroupMembership.group_id,
                     BotGroupMembership.bot_id,
                     BotGroupMembership.status,
-                ).all()
+                ).filter(scoped).all()
             }
             by_status = dict(
                 session.query(BotGroupMembership.status, func.count())
+                .filter(scoped)
                 .group_by(BotGroupMembership.status)
                 .all()
             )
@@ -239,7 +263,11 @@ class MembershipCommandCenter:
         needs_review = int(by_status.get("needs_review", 0))
         required = len(enabled_ids) * len(active_bot_ids)
         return {
+            "domain_invite_only": narrowed,
+            "domain_label_fa": coop_scope.SCOPE_LABEL_FA if narrowed else coop_scope.ALL_LABEL_FA,
             "groups_total": len(group_ids),
+            "groups_all": groups_all,
+            "groups_out_of_scope": groups_all - len(group_ids),
             "groups_enabled": len(enabled_ids),
             "groups_completed": groups_completed,
             "problem_groups": problem_groups,
@@ -321,13 +349,18 @@ class MembershipCommandCenter:
 
     # ---------------------------------------------------------------- groups
     def groups_view(
-        self, *, search: str = "", status: str = "all", only: str = "all"
+        self, *, search: str = "", status: str = "all", only: str = "all",
+        scope_filter: str = "all",
     ) -> dict[str, Any]:
         needle = search.strip().lower()
         with self.app.db.session() as session:
             query = session.query(CooperationGroup).filter(
                 CooperationGroup.deleted_at.is_(None)
             )
+            if scope_filter == "invite":
+                # Phase 5 filter: only groups the collection can actually open.
+                query = query.filter(CooperationGroup.invite_link.isnot(None))
+                query = query.filter(CooperationGroup.invite_link != "")
             if status and status != "all":
                 query = query.filter(CooperationGroup.status == status)
             groups = query.order_by(CooperationGroup.id.desc()).limit(500).all()
@@ -417,18 +450,23 @@ class MembershipCommandCenter:
         return {"rows": rows, "total": len(rows), "status": status, "only": only}
 
     # ---------------------------------------------------------------- matrix
-    def matrix_view(self, *, search: str = "", only: str = "all") -> dict[str, Any]:
+    def matrix_view(
+        self, *, search: str = "", only: str = "all", scope_filter: str = "all"
+    ) -> dict[str, Any]:
         needle = search.strip().lower()
         with self.app.db.session() as session:
             bots = self._bots(session)
-            active_bots = [bot for bot in bots if bot["active"]]
-            groups = (
-                session.query(CooperationGroup)
-                .filter(CooperationGroup.deleted_at.is_(None))
-                .order_by(CooperationGroup.id.desc())
-                .limit(200)
-                .all()
+            active_bots = [
+                bot for bot in bots
+                if bot["active"] and bot["token_state"] != "invalid"
+            ]
+            query = session.query(CooperationGroup).filter(
+                CooperationGroup.deleted_at.is_(None)
             )
+            if scope_filter == "invite":
+                query = query.filter(CooperationGroup.invite_link.isnot(None))
+                query = query.filter(CooperationGroup.invite_link != "")
+            groups = query.order_by(CooperationGroup.id.desc()).limit(200).all()
             cells = self._cells(session, [int(group.id) for group in groups])
         rows: list[dict[str, Any]] = []
         for group in groups:
@@ -811,6 +849,77 @@ class MembershipCommandCenter:
             "kind": kind,
         }
 
+    # ------------------------------------------------------- phase 5 views
+    def _smart_queue(self) -> SmartQueue:
+        queue = getattr(self.app, "cooperation_queue", None)
+        if queue is not None:
+            return queue
+        return SmartQueue(self._require_service(), self.app.db)
+
+    def control_view(self) -> dict[str, Any]:
+        """Configuration Center: every switch, its value and the queue state."""
+        queue = self._smart_queue()
+        service = self._require_service()
+        return {
+            "configuration": queue.configuration(),
+            "summary": self.summary(),
+            "emergency_stop": queue.stopped(),
+            "auto_reassign": queue.auto_enabled(),
+            "switches_available": [
+                {"key": key, "kind": kind, "label_fa": label}
+                for key, kind, label in SWITCHES
+            ],
+            "max_retry_wait": int(service.setting("retry_wait_max_seconds", 300) or 300),
+        }
+
+    def health_view(self) -> dict[str, Any]:
+        """What the next health pass would do, from stored rows only."""
+        service = self._require_service()
+        with self.app.db.session() as session:
+            narrowed = coop_scope.invite_only(service)
+            ids = coop_scope.scoped_group_ids(session, narrowed)
+            bots = (
+                session.query(func.count(CooperationBot.id))
+                .filter(
+                    CooperationBot.account_id.isnot(None),
+                    CooperationBot.token_state != "invalid",
+                )
+                .scalar()
+                or 0
+            )
+            last = session.query(func.max(MembershipCheck.created_at)).scalar()
+            checks = session.query(func.count(MembershipCheck.id)).scalar() or 0
+        return {
+            "scope_invite_only": narrowed,
+            "groups": len(ids),
+            "bots": int(bots),
+            "planned_checks": len(ids) * int(bots),
+            "budget_per_minute": int(service.setting("scan_budget_per_minute", 60) or 60),
+            "interval_minutes": int(service.setting("health_interval_minutes", 60) or 60),
+            "emergency_stop": service.emergency_stop_active(),
+            "stored_checks": int(checks),
+            "last_check_at": _iso(last),
+        }
+
+    def reputation_view(self, *, limit: int = 200) -> dict[str, Any]:
+        from .cooperation.reputation import Reputation
+
+        engine = getattr(self.app, "cooperation_reputation", None)
+        if engine is None:
+            engine = Reputation(self._require_service(), self.app.db)
+        return {"summary": engine.summary(), "table": engine.table(limit=limit)}
+
+    def audit_view(self, *, limit: int = 200) -> dict[str, Any]:
+        return {"rows": coop_audit.rows(self.app.db, limit=limit)}
+
+    def recovery_view(self) -> dict[str, Any]:
+        from .cooperation.watch import MembershipRecoveryEngine
+
+        engine = getattr(self.app, "cooperation_recovery", None)
+        if engine is None:
+            engine = MembershipRecoveryEngine(self._require_service(), self.app.db)
+        return engine.classify()
+
     # -------------------------------------------------------------- payload
     def payload(self, query: dict[str, list[str]]) -> dict[str, Any]:
         view = _first(query, "view", "summary") or "summary"
@@ -833,6 +942,7 @@ class MembershipCommandCenter:
                     search=_first(query, "search"),
                     status=_first(query, "status", "all") or "all",
                     only=_first(query, "only", "all") or "all",
+                    scope_filter=_first(query, "scope", "all") or "all",
                 ),
             }
         if view == "matrix":
@@ -841,6 +951,7 @@ class MembershipCommandCenter:
                 **self.matrix_view(
                     search=_first(query, "search"),
                     only=_first(query, "only", "all") or "all",
+                    scope_filter=_first(query, "scope", "all") or "all",
                 ),
             }
         if view == "tasks":
@@ -853,6 +964,20 @@ class MembershipCommandCenter:
             }
         if view == "helper":
             return {"view": view, **self.helper_view(int(_first(query, "helper_id", "0") or "0"))}
+        if view == "control":
+            return {"view": view, **self.control_view()}
+        if view == "health":
+            return {"view": view, **self.health_view()}
+        if view == "reputation":
+            return {"view": view, **self.reputation_view(
+                limit=int(_first(query, "limit", "200") or "200")
+            )}
+        if view == "audit":
+            return {"view": view, **self.audit_view(
+                limit=int(_first(query, "limit", "200") or "200")
+            )}
+        if view == "recovery":
+            return {"view": view, **self.recovery_view()}
         if view == "analytics":
             days = _first(query, "days", "7") or "7"
             try:
@@ -927,6 +1052,72 @@ class MembershipCommandCenter:
                 note=str(data.get("note") or ""),
                 actor=actor,
             )
+        # ------------------------------------------------ phase 5 actions
+        if name == "health-scan":
+            from .cooperation.watch import MembershipHealthChecker
+
+            checker = getattr(self.app, "cooperation_health_checker", None)
+            if checker is None:
+                checker = MembershipHealthChecker(service, service.matrix)
+            dry = bool(data.get("dry_run"))
+            try:
+                max_wait = int(service.setting("retry_wait_max_seconds", 300) or 300)
+            except (TypeError, ValueError):
+                max_wait = 300
+            return {
+                "action": name,
+                "dry_run": dry,
+                "result": checker.run(dry_run=dry, max_retry_wait=max_wait),
+            }
+        if name == "reconcile":
+            from .cooperation.watch import MembershipReconciler
+
+            engine = getattr(self.app, "cooperation_reconciler", None)
+            if engine is None:
+                engine = MembershipReconciler(service, self.app.db)
+            dry = bool(data.get("dry_run"))
+            return {"action": name, **engine.reconcile(dry_run=dry, actor=actor)}
+        if name == "recovery-apply":
+            from .cooperation.watch import MembershipRecoveryEngine
+
+            engine = getattr(self.app, "cooperation_recovery", None)
+            if engine is None:
+                engine = MembershipRecoveryEngine(service, self.app.db)
+            dry = bool(data.get("dry_run"))
+            return {"action": name, **engine.apply(dry_run=dry, actor=actor)}
+        if name == "assign-group":
+            return {
+                "action": name,
+                **self._smart_queue().assign_group(
+                    int(data["group_id"]), force=True,
+                    dry_run=bool(data.get("dry_run")), actor=actor,
+                ),
+            }
+        if name == "assign-due":
+            try:
+                limit = int(data.get("limit") or 5)
+            except (TypeError, ValueError):
+                limit = 5
+            return {
+                "action": name,
+                **self._smart_queue().assign_due(
+                    limit=limit, dry_run=bool(data.get("dry_run"))
+                ),
+            }
+        if name == "switch":
+            return {
+                "action": name,
+                **self._smart_queue().set_switch(
+                    str(data.get("key") or ""), data.get("value"), actor=actor
+                ),
+            }
+        if name == "emergency-stop":
+            return {
+                "action": name,
+                **self._smart_queue().set_emergency_stop(
+                    bool(data.get("on")), actor=actor
+                ),
+            }
         raise ValueError(f"عملیات نامعتبر: {name}")
 
     # ---------------------------------------------------------- write helpers

@@ -26,7 +26,7 @@ from mpp.membership_center import (
 
 MCC_PANES = (
     "mcc", "mcc-bots", "mcc-groups", "mcc-matrix", "mcc-tasks",
-    "mcc-analytics", "mcc-errors",
+    "mcc-analytics", "mcc-errors", "mcc-control",
 )
 
 
@@ -75,6 +75,8 @@ def _settings(app) -> None:
     app.cooperation.set_setting("request_cooldown_seconds", 0, actor="test")
     app.cooperation.set_setting("bots_per_task", 2, actor="test")
     app.cooperation.set_setting("task_timeout_minutes", 60, actor="test")
+    # Phase 4 fixtures build link-less groups; phase 5 narrows the domain.
+    app.cooperation.set_setting("domain_invite_only", False, actor="test")
 
 
 def _scan(app, verifier: FakeVerifier) -> None:
@@ -322,13 +324,13 @@ def test_unknown_action_and_view_are_rejected(app):
 # --------------------------------------------------------------------- shell
 
 
-def test_console_keeps_every_old_pane_and_adds_seven_new_ones():
+def test_console_keeps_every_old_pane_and_adds_eight_new_ones():
     for pane in MCC_PANES:
         assert f'id="pane-{pane}"' in HTML, pane
         assert f'data-pane="{pane}"' in HTML, pane
     sections = re.findall(r'<section class="pane[^"]*" id="pane-([a-z0-9-]+)">', HTML)
-    assert len(sections) == 29
-    assert len(set(sections)) == 29
+    assert len(sections) == 30
+    assert len(set(sections)) == 30
     for old in ("overview", "queue", "helpers", "tunnels", "ai", "routes"):
         assert old in sections
 

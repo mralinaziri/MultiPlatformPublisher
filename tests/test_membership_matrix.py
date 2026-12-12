@@ -64,6 +64,9 @@ def coop(app):
     """No sleeping between calls and no cooldown: the test decides the clock."""
     app.cooperation.set_setting("request_cooldown_seconds", 0, actor="test")
     app.cooperation.set_setting("scan_budget_per_minute", 6000, actor="test")
+    # These fixtures also build link-less groups; phase 5 narrows the domain
+    # to invite-link groups unless the switch is off.
+    app.cooperation.set_setting("domain_invite_only", False, actor="test")
     app.cooperation.matrix.sleep = lambda _seconds: None
     return app
 

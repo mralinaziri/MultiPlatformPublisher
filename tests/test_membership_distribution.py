@@ -47,6 +47,7 @@ def coop(app):
     app.cooperation.set_setting("scan_budget_per_minute", 6000, actor="test")
     app.cooperation.set_setting("bots_per_task", 1, actor="test")
     app.cooperation.set_setting("max_open_tasks_per_helper", 5, actor="test")
+    app.cooperation.set_setting("domain_invite_only", False, actor="test")
     app.cooperation.matrix.sleep = lambda _seconds: None
     app.cooperation.verifier = AllMissing()
     return app

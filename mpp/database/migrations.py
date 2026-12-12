@@ -12,7 +12,7 @@ from .models import Base
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 33
+SCHEMA_VERSION = 34
 SCHEMA_NAME = "initial"
 
 
@@ -225,7 +225,24 @@ MIGRATIONS: list[tuple[int, str, callable]] = [
         "cooperation_reports_and_notifications",
         lambda conn: _cooperation_reports(conn),
     ),
+    (
+        34,
+        "membership_audit_logs",
+        lambda conn: _membership_audit_logs(conn),
+    ),
 ]
+
+
+def _membership_audit_logs(conn) -> None:
+    """v34: the membership audit trail (phase 5). Purely additive.
+
+    A separate table, not a column: an audit row is never updated, and the
+    forwarding ``audit_logs`` table serves a different reader. Nothing in
+    ``coop_groups``, ``coop_tasks`` or the matrix changes here.
+    """
+    from ..cooperation import models as coop_models
+
+    coop_models.MembershipAuditLog.__table__.create(conn, checkfirst=True)
 
 
 def _cooperation_reports(conn) -> None:

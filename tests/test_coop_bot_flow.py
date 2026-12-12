@@ -76,6 +76,7 @@ def coop(app):
     app.cooperation.set_setting("request_cooldown_seconds", 0, actor="test")
     app.cooperation.set_setting("bots_per_task", 2, actor="test")
     app.cooperation.set_setting("task_timeout_minutes", 60, actor="test")
+    app.cooperation.set_setting("domain_invite_only", False, actor="test")
     app.cooperation.matrix.sleep = lambda _seconds: None
     return app
 

@@ -425,6 +425,33 @@ class CooperationNotification(Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class MembershipAuditLog(Base):
+    """Who changed what in the membership engine, and when (phase 5).
+
+    Append-only and separate from ``audit_logs`` so a membership decision can be
+    read without filtering the forwarding history. No secret is ever stored: a
+    detail payload holds ids, counts and verdicts only.
+    """
+
+    __tablename__ = "membership_audit_logs"
+    __table_args__ = (
+        Index("ix_membership_audit_created", "created_at"),
+        Index("ix_membership_audit_entity", "entity_type", "entity_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor: Mapped[str] = mapped_column(String(64), default="system")
+    action: Mapped[str] = mapped_column(String(64), default="")
+    entity_type: Mapped[str] = mapped_column(String(24), default="group")
+    entity_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    group_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    bot_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    task_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    helper_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    detail_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 COOP_MODELS: tuple[type[Base], ...] = (
     CooperationGroup,
     CooperationHelper,
@@ -437,4 +464,5 @@ COOP_MODELS: tuple[type[Base], ...] = (
     BotGroupMembership,
     MembershipCheck,
     MembershipEvent,
+    MembershipAuditLog,
 )

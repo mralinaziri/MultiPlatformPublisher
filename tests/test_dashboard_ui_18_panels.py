@@ -1,7 +1,8 @@
-"""The rebuilt console: 29 panels, console wiring, XSS/secret safety, timing.
+"""The rebuilt console: 30 panels, console wiring, XSS/secret safety, timing.
 
 Phase 4 added the seven membership command center pages (``mcc*``) without
-removing or renaming any earlier one.
+removing or renaming any earlier one; phase 5 adds the control and intelligence
+page (``mcc-control``) next to them.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ PANES = {
     "customers", "plans", "groups", "queue", "review", "moderation", "helpers",
     "chains", "quota", "links", "gaps", "metrics", "audit", "routes", "ai",
     "mcc", "mcc-bots", "mcc-groups", "mcc-matrix", "mcc-tasks",
-    "mcc-analytics", "mcc-errors",
+    "mcc-analytics", "mcc-errors", "mcc-control",
 }
 
 CONSOLE_ACTIONS = {
@@ -88,16 +89,16 @@ def _destination(app, suffix: str = "1") -> int:
 
 
 def test_every_panel_is_real_html_and_all_console_actions_are_wired():
-    assert len(PANES) == 29
+    assert len(PANES) == 30
     for pane in PANES:
         assert f'id="pane-{pane}"' in HTML, pane
         assert f'data-pane="{pane}"' in HTML, pane
-    # Exactly 29 sections, each with a real table, form or KPI grid.
+    # Exactly 30 sections, each with a real table, form or KPI grid.
     sections = re.findall(
         r'<section class="pane[^"]*" id="pane-([a-z0-9-]+)">(.*?)</section>',
         HTML, flags=re.DOTALL,
     )
-    assert len(sections) == 29
+    assert len(sections) == 30
     for name, body in sections:
         assert len(body) > 400, name
         assert ("<table" in body) or ("data-form" in body) or ("kpis" in body), name

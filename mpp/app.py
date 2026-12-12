@@ -55,6 +55,14 @@ from .cooperation import (
     CooperationNotifier,
     CooperationService,
 )
+from .cooperation.automation import SmartQueue
+from .cooperation.reputation import Reputation
+from .cooperation.watch import (
+    MembershipHealthChecker,
+    MembershipReconciler,
+    MembershipRecoveryEngine,
+    MembershipRemovalWatch,
+)
 from .customers.helpers import HelperService
 from .customers.onboarding import OnboardingService
 from .database import (
@@ -332,6 +340,24 @@ class App:
             self.cooperation, self.db, sender=self._send_cooperation_notice
         )
         self.cooperation.notifier = self.cooperation_notifier
+        # Phase 5: read-only health pass, reconciliation, recovery and the
+        # optional automatic assignment. None of them starts a Bot API call by
+        # itself: the maintenance loop drives the health pass on its interval.
+        self.cooperation_health_checker = MembershipHealthChecker(
+            self.cooperation, self.cooperation.matrix
+        )
+        self.cooperation_removal = MembershipRemovalWatch(
+            self.cooperation, self.db, notifier=self.cooperation_notifier
+        )
+        self.cooperation_reconciler = MembershipReconciler(
+            self.cooperation, self.db
+        )
+        self.cooperation_recovery = MembershipRecoveryEngine(
+            self.cooperation, self.db, notifier=self.cooperation_notifier
+        )
+        self.cooperation_queue = SmartQueue(self.cooperation, self.db)
+        self.cooperation_reputation = Reputation(self.cooperation, self.db)
+        self._cooperation_health_last: Any = None
         try:
             self.cooperation.sync_bots()
             self.cooperation.sync_from_helper_pool()
@@ -721,6 +747,35 @@ class App:
                 .all()
             )
             return int(rows[0].id) if len(rows) == 1 else None
+
+    # --------------------------------------------------------- phase 5 tick
+    def _cooperation_phase5_tick(self) -> None:
+        """Periodic health, removal/reconciliation, and optional assignment."""
+        if self.cooperation.emergency_stop_active():
+            return
+        try:
+            interval = int(self.cooperation.setting("health_interval_minutes", 60) or 60)
+        except (TypeError, ValueError):
+            interval = 60
+        now = utcnow()
+        last = self._cooperation_health_last
+        if last is None or (now - last).total_seconds() >= max(5, interval) * 60:
+            self._cooperation_health_last = now
+            try:
+                max_wait = int(self.cooperation.setting("retry_wait_max_seconds", 300) or 300)
+            except (TypeError, ValueError):
+                max_wait = 300
+            summary = self.cooperation_health_checker.run(max_retry_wait=max_wait)
+            log.info(
+                "cooperation health: %s group(s), %s check(s), stopped=%s",
+                summary.get("checked_groups"), summary.get("checks"),
+                summary.get("stopped"),
+            )
+            self.cooperation_removal.handle()
+            self.cooperation_reconciler.reconcile()
+            self.cooperation_recovery.apply()
+        if self.cooperation.auto_reassign_enabled():
+            self.cooperation_queue.assign_due(limit=5)
 
     # --------------------------------------------------------- publish routes
     def _route_default_account(self, platform: str) -> int | None:
@@ -3151,6 +3206,13 @@ class App:
                     await asyncio.to_thread(self.cooperation_health.tick)
                 except Exception:
                     log.exception("cooperation health tick failed")
+                # Phase 5: on its own interval, one read-only health pass,
+                # then the stored-state reconciliation and the optional
+                # automatic assignment. The emergency stop freezes all three.
+                try:
+                    await asyncio.to_thread(self._cooperation_phase5_tick)
+                except Exception:
+                    log.exception("cooperation phase-5 tick failed")
                 # Cooperation notices: queue the owner's items from the stored
                 # state, then deliver everything that is pending. Never from a
                 # volunteer's request path.

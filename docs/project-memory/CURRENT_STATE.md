@@ -404,3 +404,19 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 | تست دستی | سرور واقعی + Browser panel: هفت صفحه رندر شد، توست گیت اجازه و تغییر فعال/غیرفعال دیده شد، بدون خطای کنسول |
 | **تأییدنشده** | اجرا روی دیتابیس واقعی مالک (T-107) و هر تماس واقعی Bot API (T-106) — K-096 |
 | **تست‌نشده** | بوت واقعی (reboot انجام نشد) و بیلد نصب‌شده: `mpp.exe` نصب‌شده هنوز کد قدیمی `engine.py` را دارد (T-097) |
+
+---
+
+## ۲۰. فاز ۵ — هوش و خودکارسازی عضویت (۲۰۲۶-۱۲-۱۲)
+
+| پرسش | پاسخ واقعی امروز |
+|---|---|
+| برنچ | `feat/mpp-phase5-intelligence` (worktree جدا، پایه `9fd6d8c`) |
+| دامنه | فقط ۱۵ گروه دارای لینک دعوت (از ۱۳۹)؛ کلید `domain_invite_only` پیش‌فرض روشن |
+| کد | `mpp/cooperation/scope.py`، `audit.py`، `watch.py`، `automation.py`، `reputation.py`؛ `membership_center.py`، `dashboard_ui.py`، `dashboard.py`، `app.py`، `service.py` |
+| داده | مهاجرت ۳۴ → جدول `membership_audit_logs`؛ `SCHEMA_VERSION = 34` |
+| پنل | **۳۰** پنل؛ تازه: `mcc-control` («کنترل و هوش») + فیلتر «فقط دارای لینک دعوت» |
+| API | ویوهای `control`, `health`, `reputation`, `audit`, `recovery`؛ اکشن‌های `membership-health-scan/reconcile/recovery-apply/assign-group/assign-due/switch/emergency-stop` |
+| اسکن واقعی | روی **کپی** دیتابیس: ۱۵ گروه، ۷ ربات، ۱۰۵ بررسی؛ همه `unknown` با کد `URLError` (پروکسی خاموش) — K-098 |
+| تست | `pytest tests -q` → ۱۰۵۸ جمع‌آوری، ۱۰۵۷ سبز، ۱ شکست زمان‌سنجی نامرتبط؛ فایل تازه → **۲۱ passed**؛ ruff پاک؛ `compileall` → `exit 0`؛ `scan_secrets --worktree` clean |
+| **تأییدنشده** | نتیجهٔ واقعی عضویت ۱۵ گروه (نیازمند روشن‌بودن پروکسی؛ T-108) و دیدن پنل تازه در مرورگر (T-109) |

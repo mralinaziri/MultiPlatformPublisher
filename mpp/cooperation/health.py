@@ -35,6 +35,15 @@ class CooperationHealth:
     def tick(self, *, limit: int | None = None) -> dict[str, Any]:
         """One pass. Never raises: the maintenance loop must keep running."""
         result: dict[str, Any] = {"released": 0, "scanned": 0, "skipped": False}
+        # Phase 5: the emergency stop freezes new work. Existing missions keep
+        # their state, so this tick releases nothing and scans nothing.
+        try:
+            stopped = bool(self.service.emergency_stop_active())
+        except Exception:  # noqa: BLE001 - a broken switch must not stop work
+            stopped = False
+        if stopped:
+            result["stopped"] = True
+            return result
         try:
             result["released"] = int(self.service.release_expired() or 0)
         except Exception:  # noqa: BLE001 - reported, not fatal

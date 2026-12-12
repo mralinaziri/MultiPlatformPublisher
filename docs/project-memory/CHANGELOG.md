@@ -7,6 +7,32 @@
 
 ## [Unreleased] — ۲۰۲۶-۱۲-۱۰
 
+### Added — فاز ۵: هوش و خودکارسازی موتور عضویت (۲۰۲۶-۱۲-۱۲)
+
+- **چرا:** فاز ۴ فقط نمایش بود؛ صف بدون مالک واحد می‌ماند، رباتِ حذف‌شده کشف
+  نمی‌شد، وضعیت گروه با ماتریس ناهم‌خوان بود و مالک هیچ کلید توقفی نداشت. حالا
+  هر پنج کار از دادهٔ ذخیره‌شده انجام می‌شود و هر کدام dry-run دارد.
+- **دامنهٔ محدود مالک:** `mpp/cooperation/scope.py` — کلید `coop.domain_invite_only`
+  (پیش‌فرض روشن) همهٔ شمارنده‌ها، ماتریس، صف، اسکن و دو پنل فاز ۴ را به گروه‌های
+  دارای لینک دعوت محدود می‌کند؛ بقیه فقط شمرده می‌شوند (`groups_out_of_scope`).
+- **Health Checker / Removal / Reconcile / Recovery:** `mpp/cooperation/watch.py` —
+  ثبت هر پاسخ در `membership_checks` (ربات، چت، وضعیت، زمان، منبع، کد خام، تلاش)،
+  احترام کامل به `retry_after` با سقف، ۹ دستهٔ خطا، توکن نامعتبر ⇒ بدون مأموریت.
+- **صف هوشمند و تخصیص خودکار:** `mpp/cooperation/automation.py` — قفل با
+  `UPDATE ... WHERE assigned_helper_id IS NULL`، انتخاب کم‌بارترین همکار با رعایت
+  سقف، کلید `auto_reassign` (پیش‌فرض خاموش)، توقف فوری، dry-run، Configuration Center.
+- **Reputation و ضدتقلب:** `mpp/cooperation/reputation.py` — امتیاز فقط از نتیجهٔ
+  تأییدشده، ۵ سطح، رتبه، تاریخچه، پرچم ادعای باطل.
+- **Audit Trail:** جدول تازهٔ `membership_audit_logs` + مهاجرت ۳۴ (`SCHEMA_VERSION=34`).
+- **پنل ۳۰:** `mcc-control` («کنترل و هوش») با کلیدها، اقدام‌ها، رتبه و ممیزی.
+- **اسکریپت اسکن واقعی:** `scripts/cooperation/scan_phase5.py` (کپی با Backup API).
+- **تست:** `pytest tests -q` → ۱۰۵۸ تست جمع‌آوری، ۱۰۵۷ سبز، ۱ شکست زمان‌سنجی
+  نامرتبط (`exit 1`؛ همان تست تنها سبز است)؛ `tests/test_membership_intelligence.py`
+  → **۲۱ passed**؛ `ruff check .` → `All checks passed`؛ `compileall` → `exit 0`؛
+  `scan_secrets --worktree` → clean. جزئیات: `docs/reports/mpp-phase5-2026-12-10.md`.
+- **اسکن واقعی:** ۱۵ گروه × ۷ ربات = ۱۰۵ بررسی روی کپی دیتابیس؛ همه `unknown` با
+  کد خام `URLError` چون پروکسی `127.0.0.1:10808` خاموش بود (K-098).
+
 ### Added — فاز ۴: مرکز فرماندهی عضویت در کنسول وب (۲۹ پنل، API واقعی)
 
 - **چرا:** فاز ۲/۳ موتور و ربات را ساخت، ولی مالک نمی‌توانست از کنسول وب ببیند کدام

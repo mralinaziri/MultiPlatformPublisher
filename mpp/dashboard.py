@@ -1608,6 +1608,19 @@ class DashboardServer:
                         }
                     elif action in {"route-refresh", "route-health"}:
                         result = {"updated": app.routes.refresh_health()}
+                    elif action == "membership-health-scan":
+                        # A real read-only pass over 15 groups x 7 bots takes
+                        # minutes: run it as a task and let the panel poll.
+                        from .membership_center import membership_action
+
+                        record = server._start_task(
+                            "membership-health-scan",
+                            lambda _rec: membership_action(
+                                app, action, data, actor=actor
+                            ),
+                        )
+                        self._json({"ok": True, "task": record["id"]})
+                        return
                     elif action.startswith("membership-"):
                         from .membership_center import membership_action
 

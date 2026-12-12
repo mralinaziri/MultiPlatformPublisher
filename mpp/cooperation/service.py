@@ -63,6 +63,18 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # Phase 2.5: queued notices. The owner's notices come from the loop.
     "notify_enabled": True,
     "notify_admin": True,
+    # --- phase 5: intelligence and automation ---------------------------
+    # The owner's narrowed domain: only groups that carry an invite link.
+    "domain_invite_only": True,
+    # Emergency stop: blocks new assignment and the periodic scan only. The
+    # stored state (open missions, cells, history) is never touched.
+    "emergency_stop": False,
+    # Optional automatic assignment to the least loaded volunteer.
+    "auto_reassign": False,
+    # How often the health checker runs from the maintenance loop.
+    "health_interval_minutes": 60,
+    # The longest wait a Flood-Wait answer may impose on one cycle.
+    "retry_wait_max_seconds": 300,
     # Priority weights (phase 1 table). Tunable without a code change.
     "w_missing_bots": 30.0,
     "w_priority": 20.0,
@@ -203,6 +215,18 @@ class CooperationService:
 
     def settings(self) -> dict[str, Any]:
         return {key: self.setting(key) for key in DEFAULT_SETTINGS}
+
+    # ------------------------------------------------------------- phase 5
+    def domain_invite_only(self) -> bool:
+        """True when only invite-link groups are in the working domain."""
+        return bool(self.setting("domain_invite_only", True))
+
+    def emergency_stop_active(self) -> bool:
+        """True blocks new assignment and the periodic scan; nothing else."""
+        return bool(self.setting("emergency_stop", False))
+
+    def auto_reassign_enabled(self) -> bool:
+        return bool(self.setting("auto_reassign", False))
 
     # ----------------------------------------------------------------- groups
     def sync_bots(self) -> dict[str, int]:
@@ -544,6 +568,8 @@ class CooperationService:
         rows = (
             session.query(CooperationBot)
             .filter(CooperationBot.active.is_(True))
+            # Phase 5: a rejected token takes no new mission until it is fixed.
+            .filter(CooperationBot.token_state != "invalid")
             .order_by(CooperationBot.id)
             .all()
         )
@@ -656,6 +682,10 @@ class CooperationService:
         concurrent insert raises ``IntegrityError`` and the loop simply tries
         the next random group.
         """
+        # Phase 5: the emergency stop blocks new missions only. Every stored
+        # open mission, its helper and its deadline stay exactly as they are.
+        if self.emergency_stop_active():
+            return {"state": "stopped"}
         # The cap also holds on the path that hands out the next mission right
         # after a successful check: a volunteer with an open mission gets none.
         allowed, reason = self._helper_has_room(int(helper_id))
@@ -761,6 +791,9 @@ class CooperationService:
         )
         if helper.get("status") == "blocked":
             return {"state": "blocked"}
+        if self.emergency_stop_active():
+            # The volunteer keeps whatever mission they already hold.
+            return {"state": "stopped", "helper": helper}
         self.release_expired()
         cooldown = int(self.setting("request_cooldown_seconds"))
         with self.db.session() as session:

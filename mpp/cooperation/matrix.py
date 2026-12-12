@@ -27,6 +27,7 @@ from typing import Any, Callable
 from sqlalchemy import func
 
 from ..database.clock import utcnow
+from . import scope as coop_scope
 from .models import (
     CELL_STATUSES,
     BotGroupMembership,
@@ -146,6 +147,20 @@ class MembershipMatrix:
         except (TypeError, ValueError):
             return int(default)
 
+    def setting_bool(self, key: str, default: bool) -> bool:
+        """Read one switch; any unreadable value falls back to ``default``."""
+        try:
+            value = self._settings(key, default)
+        except Exception:  # noqa: BLE001 - a broken setting keeps the default
+            return default
+        if isinstance(value, str):
+            return value.strip().lower() not in {"0", "false", "no", "off", ""}
+        return bool(value)
+
+    def invite_scope(self) -> bool:
+        """The owner's narrowed domain (phase 5)."""
+        return self.setting_bool("domain_invite_only", True)
+
     @staticmethod
     def is_assignable(group: CooperationGroup) -> bool:
         kind = (group.id_kind or "").strip() or id_kind_of(
@@ -154,9 +169,12 @@ class MembershipMatrix:
         return kind in ASSIGNABLE_KINDS
 
     def active_bots(self, session) -> list[dict[str, Any]]:
+        # Phase 5: a bot whose token Telegram rejected takes no new mission
+        # until the owner replaces the token. Its rows and history stay.
         rows = (
             session.query(CooperationBot)
             .filter(CooperationBot.active.is_(True))
+            .filter(CooperationBot.token_state != "invalid")
             .order_by(CooperationBot.id)
             .all()
         )
@@ -190,15 +208,30 @@ class MembershipMatrix:
         answer.setdefault("error", "")
         return answer
 
-    def scan_group(self, group_id: int, *, source: str = "scheduler") -> dict[str, Any]:
-        """Check every active bot in one group and record the answers."""
+    def scan_group(
+        self,
+        group_id: int,
+        *,
+        source: str = "scheduler",
+        bots: list[dict[str, Any]] | None = None,
+        enforce_scope: bool = True,
+    ) -> dict[str, Any]:
+        """Check every bot in one group and record the answers.
+
+        ``bots`` overrides the active list (the phase-5 health pass checks every
+        bot with a stored token, not only the enabled ones). ``enforce_scope``
+        keeps the owner's narrowed domain: a group without an invite link is
+        not scanned while ``coop.domain_invite_only`` is on.
+        """
         with self.db.session() as session:
             group = session.get(CooperationGroup, int(group_id))
             if group is None:
                 return {"group_id": int(group_id), "error": "not found"}
             if group.deleted_at is not None:
                 return {"group_id": int(group_id), "skipped": "deleted"}
-            bots = self.active_bots(session)
+            if enforce_scope and not coop_scope.in_scope(group, self.invite_scope()):
+                return {"group_id": int(group_id), "skipped": "out_of_scope"}
+            bots = list(bots) if bots is not None else self.active_bots(session)
             external_id = str(group.external_id or "").strip()
             kind = (group.id_kind or "").strip() or id_kind_of(
                 external_id, group.invite_link or ""
@@ -345,6 +378,7 @@ class MembershipMatrix:
     def scan_due(self, *, limit: int = 20, source: str = "scheduler") -> dict[str, Any]:
         """Check the groups that are due, respecting a per-minute budget."""
         limit = max(1, int(limit))
+        narrowed = self.invite_scope()
         budget = max(1, self.setting_int("scan_budget_per_minute", 60))
         interval = 60.0 / budget
         checked = 0
@@ -353,10 +387,7 @@ class MembershipMatrix:
         with self.db.session() as session:
             rows = (
                 session.query(CooperationGroup.id)
-                .filter(
-                    CooperationGroup.deleted_at.is_(None),
-                    CooperationGroup.enabled.is_(True),
-                )
+                .filter(*coop_scope.scope_condition(narrowed))
                 .filter(
                     (CooperationGroup.next_check_at.is_(None))
                     | (CooperationGroup.next_check_at <= self._now())
@@ -392,7 +423,7 @@ class MembershipMatrix:
         """The grid the owner reads: one row per group, one cell per bot."""
         with self.db.session() as session:
             query = session.query(CooperationGroup).filter(
-                CooperationGroup.deleted_at.is_(None)
+                *coop_scope.scope_condition(self.invite_scope())
             )
             if group_id is not None:
                 query = query.filter(CooperationGroup.id == int(group_id))
@@ -480,13 +511,18 @@ class MembershipMatrix:
 
     def counts(self) -> dict[str, Any]:
         with self.db.session() as session:
-            cells = dict(
-                session.query(BotGroupMembership.status, func.count())
-                .group_by(BotGroupMembership.status)
-                .all()
-            )
+            group_ids = coop_scope.scoped_group_ids(session, self.invite_scope())
+            cells = {}
+            if group_ids:
+                cells = dict(
+                    session.query(BotGroupMembership.status, func.count())
+                    .filter(BotGroupMembership.group_id.in_(group_ids))
+                    .group_by(BotGroupMembership.status)
+                    .all()
+                )
             checked_groups = (
                 session.query(CooperationGroup)
+                .filter(*coop_scope.scope_condition(self.invite_scope()))
                 .filter(CooperationGroup.last_checked_at.isnot(None))
                 .count()
             )

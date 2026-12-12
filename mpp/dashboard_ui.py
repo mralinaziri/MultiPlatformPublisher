@@ -402,6 +402,7 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
         <button data-pane="mcc-tasks" data-sub="مأموریت‌های فعال، تکمیل‌شده، منقضی و نیازمند بررسی"><span>مرکز تخصیص</span></button>
         <button data-pane="mcc-analytics" data-sub="نرخ موفقیت، میانگین زمان تکمیل و گزارش‌های اشتباه"><span>تحلیل همکاری</span></button>
         <button data-pane="mcc-errors" data-sub="همهٔ خطاهای عضویت و گروه در یک جا"><span>مرکز خطاها</span><span class="badge-n" id="navMccErrors">—</span></button>
+        <button data-pane="mcc-control" data-sub="بررسی سلامت، هم‌ترازی، تخصیص خودکار، کلیدها و ممیزی عضویت"><span>کنترل و هوش</span></button>
       </div>
     </nav>
     <div class="sidefoot">
@@ -1003,6 +1004,7 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
             <input type="search" id="mccGroupSearch" placeholder="جستجوی عنوان یا شناسهٔ گروه…" aria-label="جستجوی گروه">
             <select id="mccGroupStatus" aria-label="وضعیت گروه"><option value="all">همهٔ وضعیت‌ها</option><option value="waiting">در انتظار</option><option value="assigned">تخصیص‌یافته</option><option value="in_progress">در حال انجام</option><option value="completed">تکمیل‌شده</option><option value="needs_review">نیازمند بررسی</option><option value="disabled">غیرفعال</option></select>
             <select id="mccGroupOnly" aria-label="فیلتر"><option value="all">همه</option><option value="problem">ناقص</option><option value="complete">کامل</option><option value="report">دارای گزارش باز</option><option value="unassignable">بدون راه ورود</option></select>
+            <select id="mccGroupScope" aria-label="دامنه"><option value="all">همهٔ گروه‌ها</option><option value="invite">فقط دارای لینک دعوت</option></select>
             <button class="btn" data-mcc="reload" data-view="groups">اعمال</button>
             <span class="note" id="mccGroupCount">—</span>
           </div>
@@ -1018,6 +1020,7 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
           <div class="toolbar">
             <input type="search" id="mccMatrixSearch" placeholder="جستجوی گروه…" aria-label="جستجوی ماتریس">
             <select id="mccMatrixOnly" aria-label="فیلتر خانه"><option value="all">همه</option><option value="problem">دارای خانهٔ تأییدنشده</option><option value="verified">تأییدشده</option><option value="missing">تأییدنشده</option><option value="unknown">نامشخص</option><option value="bot_removed">ربات حذف‌شده</option><option value="unaddable">غیرقابل‌افزودن</option><option value="needs_review">نیازمند بررسی</option></select>
+            <select id="mccMatrixScope" aria-label="دامنه"><option value="all">همهٔ گروه‌ها</option><option value="invite">فقط دارای لینک دعوت</option></select>
             <button class="btn" data-mcc="reload" data-view="matrix">اعمال</button>
             <span class="note" id="mccMatrixCount">—</span>
           </div>
@@ -1062,6 +1065,54 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
           <div class="head"><b>همکاران</b></div>
           <div class="table-wrap">
             <table><thead><tr><th>همکار</th><th>وضعیت</th><th>تکمیل</th><th>رد</th><th>آخرین فعالیت</th></tr></thead><tbody id="mccAnalyticsBody"></tbody></table>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane" id="pane-mcc-control">
+        <div class="pane-head">
+          <div><h2>کنترل و هوش</h2><p>بررسی سلامت خواندنی، هم‌ترازی وضعیت با ماتریس، دسته‌بندی خطاها، تخصیص خودکار، توقف فوری و ممیزی. هیچ اکشنی پیام به تلگرام نمی‌فرستد و هیچ گروهی را تغییر نمی‌دهد.</p></div>
+          <button class="btn" data-mcc="reload" data-view="control">تازه‌سازی</button>
+        </div>
+        <div class="grid kpis" id="mccControlKpis"></div>
+        <div class="panel">
+          <div class="head"><b>اقدام‌ها</b><span class="note" id="mccControlMsg">آماده</span></div>
+          <div class="body">
+            <div class="form">
+              <div class="field"><label><input type="checkbox" id="mccControlDryRun"> حالت آزمایشی (Dry Run)</label></div>
+              <button class="btn primary" data-mcc="health-scan">اجرای بررسی سلامت</button>
+              <button class="btn" data-mcc="reconcile">هم‌ترازی با ماتریس</button>
+              <button class="btn" data-mcc="recovery-apply">دسته‌بندی و اقدام خطاها</button>
+              <button class="btn" data-mcc="assign-due">تخصیص خودکار آزادها</button>
+              <button class="btn danger" data-mcc="emergency-stop">توقف فوری</button>
+            </div>
+            <div class="hint">حالت آزمایشی فقط برنامه را نشان می‌دهد و هیچ سطری نمی‌نویسد. بررسی سلامت از ۱۵ گروه × ربات‌های موجود با فاصلهٔ زمانی می‌خواند و Flood Wait را کامل رعایت می‌کند.</div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="head"><b>کلیدها</b><span class="note">تغییر هر کلید در ممیزی ثبت می‌شود</span></div>
+          <div class="table-wrap">
+            <table><thead><tr><th>کلید</th><th>مقدار</th><th>اقدام</th></tr></thead><tbody id="mccSwitchBody"></tbody></table>
+          </div>
+        </div>
+        <div class="split">
+          <div class="panel">
+            <div class="head"><b>رتبه‌بندی همکاران</b></div>
+            <div class="table-wrap">
+              <table><thead><tr><th>همکار</th><th>امتیاز</th><th>سطح</th><th>تکمیل</th><th>رد</th><th>نرخ موفقیت</th></tr></thead><tbody id="mccReputationBody"></tbody></table>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="head"><b>خطاهای دسته‌بندی‌شده</b></div>
+            <div class="table-wrap">
+              <table><thead><tr><th>دسته</th><th>تعداد</th><th>اقدام</th></tr></thead><tbody id="mccCategoryBody"></tbody></table>
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="head"><b>ممیزی عضویت</b><span class="note">who / when / what</span></div>
+          <div class="table-wrap">
+            <table><thead><tr><th>زمان</th><th>چه‌کسی</th><th>کار</th><th>موجودیت</th><th>جزئیات</th></tr></thead><tbody id="mccAuditBody"></tbody></table>
           </div>
         </div>
       </section>
@@ -1198,7 +1249,8 @@ const PANE_TITLES={
   onboarding:'جذب مشترک',routes:'مدیریت فوروارد',
   mcc:'داشبورد عضویت',"mcc-bots":'فهرست ربات‌ها',"mcc-groups":'فهرست گروه‌ها',
   "mcc-matrix":'ماتریس عضویت',"mcc-tasks":'مرکز تخصیص',
-  "mcc-analytics":'تحلیل همکاری',"mcc-errors":'مرکز خطاها'
+  "mcc-analytics":'تحلیل همکاری',"mcc-errors":'مرکز خطاها',
+  "mcc-control":'کنترل و هوش'
 };
 function showPane(name){
   if(!PANE_TITLES[name]) name='overview';
@@ -1946,7 +1998,7 @@ function renderRoutes(d){
 /* --------------------------------------------- membership command center */
 const MCC_PANE_VIEW={'mcc':'summary','mcc-bots':'bots','mcc-groups':'groups',
   'mcc-matrix':'matrix','mcc-tasks':'tasks','mcc-analytics':'analytics',
-  'mcc-errors':'errors'};
+  'mcc-errors':'errors','mcc-control':'control'};
 const MCC_CELL_TONE={verified:'ok',missing:'bad',bot_removed:'bad',unknown:'warn',
   unaddable:'warn',needs_review:'warn'};
 function mccValue(id){const el=document.getElementById(id);return el?String(el.value||''):'';}
@@ -1957,8 +2009,8 @@ function mccAllow(){
 function mccQuery(view){
   const params=new URLSearchParams();params.set('view',view);
   if(view==='bots'){params.set('search',mccValue('mccBotSearch'));params.set('state',mccValue('mccBotState')||'all');}
-  if(view==='groups'){params.set('search',mccValue('mccGroupSearch'));params.set('status',mccValue('mccGroupStatus')||'all');params.set('only',mccValue('mccGroupOnly')||'all');}
-  if(view==='matrix'){params.set('search',mccValue('mccMatrixSearch'));params.set('only',mccValue('mccMatrixOnly')||'all');}
+  if(view==='groups'){params.set('search',mccValue('mccGroupSearch'));params.set('status',mccValue('mccGroupStatus')||'all');params.set('only',mccValue('mccGroupOnly')||'all');params.set('scope',mccValue('mccGroupScope')||'all');}
+  if(view==='matrix'){params.set('search',mccValue('mccMatrixSearch'));params.set('only',mccValue('mccMatrixOnly')||'all');params.set('scope',mccValue('mccMatrixScope')||'all');}
   if(view==='tasks'){params.set('search',mccValue('mccTaskSearch'));params.set('status',mccValue('mccTaskStatus')||'active');}
   if(view==='errors'){params.set('search',mccValue('mccErrorSearch'));params.set('kind',mccValue('mccErrorKind')||'all');}
   return params.toString();
@@ -1984,6 +2036,67 @@ async function loadMcc(pane){
   if(view==='tasks') renderMccTasks(data);
   if(view==='analytics') renderMccAnalytics(data);
   if(view==='errors') renderMccErrors(data);
+  if(view==='control'){renderMccControl(data);loadMccExtras();}
+}
+async function loadMccExtras(){
+  try{ renderMccReputation(await api('/api/membership?view=reputation')); }catch(err){}
+  try{ renderMccAudit(await api('/api/membership?view=audit')); }catch(err){}
+  try{ renderMccCategories(await api('/api/membership?view=recovery')); }catch(err){}
+}
+function renderMccControl(data){
+  const s=data.summary||{}; const cfg=data.configuration||{};
+  const box=document.getElementById('mccControlKpis');
+  if(box){
+    box.innerHTML=[
+      mccKpi('توقف فوری',data.emergency_stop?'روشن':'خاموش',data.emergency_stop?'bad':'ok'),
+      mccKpi('تخصیص خودکار',data.auto_reassign?'روشن':'خاموش',data.auto_reassign?'ok':'muted'),
+      mccKpi('گروه‌های دامنه',s.groups_total),
+      mccKpi('بیرون از دامنه',s.groups_out_of_scope,'muted'),
+      mccKpi('مأموریت‌های فعال',s.missions_active,'warn'),
+      mccKpi('همکاران فعال',s.helpers_active,'purple')
+    ].join('');
+  }
+  const body=document.getElementById('mccSwitchBody');
+  if(body){
+    const items=rows((cfg.switches)||[]);
+    body.innerHTML=items.map(function(it){
+      const on=it.kind==='bool'?(it.value?'روشن':'خاموش'):String(it.value);
+      return '<tr><td>'+esc(it.label_fa)+'<div class="sub mono">'+esc(it.key)+'</div></td>'+
+        '<td>'+(it.kind==='bool'?badge(it.value?'ok':'muted',on):'<span class="mono">'+esc(on)+'</span>')+'</td>'+
+        '<td><button class="btn sm" data-mcc="switch" data-key="'+attr(it.key)+'" data-kind="'+attr(it.kind)+'" data-value="'+attr(it.value)+'">تغییر</button></td></tr>';
+    }).join('')||emptyRow(3);
+  }
+  const msg=document.getElementById('mccControlMsg');
+  if(msg) msg.textContent=cfg.scope&&cfg.scope.label_fa?cfg.scope.label_fa:'آماده';
+}
+function renderMccReputation(data){
+  const body=document.getElementById('mccReputationBody'); if(!body) return;
+  const items=rows(data.table||[]);
+  body.innerHTML=items.length?items.map(function(h){
+    return '<tr><td>'+esc(h.name)+(h.needs_review?' '+badge('warn','بازبینی'):'')+'</td>'+
+      '<td class="mono">'+num(h.score)+'</td><td>'+esc(h.level_fa)+'</td>'+
+      '<td class="mono">'+num(h.completed)+'</td><td class="mono">'+num(h.rejected)+'</td>'+
+      '<td class="mono">'+esc(String(h.success_rate))+'٪</td></tr>';
+  }).join(''):emptyRow(6);
+}
+function renderMccCategories(data){
+  const body=document.getElementById('mccCategoryBody'); if(!body) return;
+  const cats=data.categories||{}; const fa=data.categories_fa||{};
+  const keys=Object.keys(cats);
+  body.innerHTML=keys.length?keys.map(function(key){
+    return '<tr><td>'+esc(fa[key]||key)+'</td><td class="mono">'+num(cats[key]||0)+'</td>'+
+      '<td class="mono">'+esc(key)+'</td></tr>';
+  }).join(''):emptyRow(3);
+}
+function renderMccAudit(data){
+  const body=document.getElementById('mccAuditBody'); if(!body) return;
+  const items=rows(data.rows||[]);
+  body.innerHTML=items.length?items.map(function(r){
+    return '<tr><td class="mono">'+esc(timeText(r.created_at))+'</td><td>'+esc(r.actor||'—')+'</td>'+
+      '<td>'+esc(r.action_fa||r.action||'—')+'</td>'+
+      '<td class="mono">'+esc((r.entity_type||'')+(r.entity_id?('#'+r.entity_id):''))+'</td>'+
+      '<td><span class="sub mono">'+esc((r.detail||'').slice(0,90))+'</span></td></tr>';
+  }).join(''):emptyRow(5);
 }
 function renderMccSummary(data){
   const s=data.summary||{};
@@ -2208,6 +2321,46 @@ async function mccAct(action,btn){
       const note=prompt('دلیل رد مأموریت (اختیاری):')||'';
       await post('/api/console/membership-task-reject',{task_id:Number(d.id),note:note});
       toast('مأموریت رد شد','warn');await loadMcc('mcc-tasks');return;
+    }
+    if(action==='health-scan'){
+      const dry=!!(document.getElementById('mccControlDryRun')||{}).checked;
+      const res=await runTask('/api/console/membership-health-scan',{dry_run:dry});
+      const out=(res&&res.result)||res||{};
+      const cells=out.cells_by_status||out.statuses||{};
+      toast((dry?'پیش‌نمایش':'بررسی')+' سلامت: گروه '+num(out.checked_groups)+' | بررسی '+num(out.checks)+' | تأیید '+num(cells.verified||0)+' | ناقص '+num(cells.missing||0)+(out.stopped?' | متوقف':''),'ok');
+      await loadMcc('mcc-control');return;
+    }
+    if(action==='reconcile'||action==='recovery-apply'){
+      const dry=!!(document.getElementById('mccControlDryRun')||{}).checked;
+      const r=await post('/api/console/membership-'+action,{dry_run:dry});
+      if(action==='reconcile') toast('هم‌ترازی: اصلاح '+num(r.fixed)+' رکورد از '+num(r.checked)+(dry?' (آزمایشی)':''),'ok');
+      else toast('اقدام خطاها: '+num(r.applied)+' مورد'+(dry?' (آزمایشی)':''),'ok');
+      await loadMcc('mcc-control');return;
+    }
+    if(action==='assign-due'){
+      const dry=!!(document.getElementById('mccControlDryRun')||{}).checked;
+      const r=await post('/api/console/membership-assign-due',{limit:5,dry_run:dry});
+      if(r.state==='auto_off'){toast('تخصیص خودکار خاموش است؛ از کلید روشنش کن','warn');return;}
+      if(r.state==='stopped'){toast('توقف فوری روشن است','warn');return;}
+      toast('تخصیص خودکار: '+num(r.assigned)+' مأموریت'+(dry?' (آزمایشی)':''),'ok');
+      await loadMcc('mcc-control');return;
+    }
+    if(action==='switch'){
+      let value=null;
+      if(d.kind==='bool') value=!(d.value==='1'||d.value==='True'||d.value==='true');
+      else{
+        const entered=prompt('مقدار عددی تازه:');
+        if(entered===null) return;
+        value=Number(entered);
+      }
+      await post('/api/console/membership-switch',{key:d.key,value:value});
+      toast('کلید '+d.key+' ذخیره شد','ok');await loadMcc('mcc-control');return;
+    }
+    if(action==='emergency-stop'){
+      const on=confirm('توقف فوری روشن شود؟ (تخصیص و اسکن جدید متوقف می‌شود، وضعیت موجود حفظ می‌شود)')?true:false;
+      const r=await post('/api/console/membership-emergency-stop',{on:on});
+      toast(r.value?'توقف فوری روشن شد':'توقف فوری خاموش شد',r.value?'warn':'ok');
+      await loadMcc('mcc-control');return;
     }
     if(action==='helper-load'){
       const id=Number(d.helper||mccValue('mccHelperId'));
