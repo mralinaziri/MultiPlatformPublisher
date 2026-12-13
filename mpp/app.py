@@ -56,6 +56,7 @@ from .cooperation import (
     CooperationService,
 )
 from .cooperation.automation import SmartQueue
+from .cooperation.integration import CustomerIntegration
 from .cooperation.reputation import Reputation
 from .cooperation.watch import (
     MembershipHealthChecker,
@@ -357,6 +358,9 @@ class App:
         )
         self.cooperation_queue = SmartQueue(self.cooperation, self.db)
         self.cooperation_reputation = Reputation(self.cooperation, self.db)
+        # Phase 6: one read-only view that proves the line between cooperation
+        # groups and customer groups.
+        self.cooperation_integration = CustomerIntegration(self)
         self._cooperation_health_last: Any = None
         try:
             self.cooperation.sync_bots()

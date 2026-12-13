@@ -81,6 +81,7 @@ BOT_STATE_FA: dict[str, str] = {
 VIEWS: tuple[str, ...] = (
     "summary", "bots", "groups", "matrix", "tasks", "analytics", "errors",
     "helper", "control", "health", "reputation", "audit", "recovery",
+    "integration",
 )
 
 
@@ -912,6 +913,15 @@ class MembershipCommandCenter:
     def audit_view(self, *, limit: int = 200) -> dict[str, Any]:
         return {"rows": coop_audit.rows(self.app.db, limit=limit)}
 
+    def integration_view(self) -> dict[str, Any]:
+        """Phase 6: the read-only link with customers, quotas and the stops."""
+        from .cooperation.integration import CustomerIntegration
+
+        engine = getattr(self.app, "cooperation_integration", None)
+        if engine is None:
+            engine = CustomerIntegration(self.app)
+        return engine.snapshot()
+
     def recovery_view(self) -> dict[str, Any]:
         from .cooperation.watch import MembershipRecoveryEngine
 
@@ -978,6 +988,8 @@ class MembershipCommandCenter:
             )}
         if view == "recovery":
             return {"view": view, **self.recovery_view()}
+        if view == "integration":
+            return {"view": view, **self.integration_view()}
         if view == "analytics":
             days = _first(query, "days", "7") or "7"
             try:

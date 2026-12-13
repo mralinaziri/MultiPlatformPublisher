@@ -1110,6 +1110,12 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
           </div>
         </div>
         <div class="panel">
+          <div class="head"><b>اتصال به مشتری‌ها و فوروارد</b><span class="note">فقط خواندنی</span></div>
+          <div class="body"><div id="mccIntegrationBody" class="grid kpis"></div>
+            <div class="hint">گروه‌های همکاری هرگز وارد سهمیهٔ مشتری نمی‌شوند؛ توقف همکاری و مکث فوروارد دو کلید جدا هستند.</div>
+          </div>
+        </div>
+        <div class="panel">
           <div class="head"><b>ممیزی عضویت</b><span class="note">who / when / what</span></div>
           <div class="table-wrap">
             <table><thead><tr><th>زمان</th><th>چه‌کسی</th><th>کار</th><th>موجودیت</th><th>جزئیات</th></tr></thead><tbody id="mccAuditBody"></tbody></table>
@@ -2042,6 +2048,24 @@ async function loadMccExtras(){
   try{ renderMccReputation(await api('/api/membership?view=reputation')); }catch(err){}
   try{ renderMccAudit(await api('/api/membership?view=audit')); }catch(err){}
   try{ renderMccCategories(await api('/api/membership?view=recovery')); }catch(err){}
+  try{ renderMccIntegration(await api('/api/membership?view=integration')); }catch(err){}
+}
+function renderMccIntegration(data){
+  const box=document.getElementById('mccIntegrationBody'); if(!box) return;
+  const c=data.customers||{}; const co=data.cooperation||{}; const sep=data.separation||{};
+  const stops=data.stops||{}; const links=data.links||{};
+  box.innerHTML=[
+    mccKpi('مشتریان',c.total), mccKpi('فعال',c.active,'ok'),
+    mccKpi('معلق',c.suspended,'warn'),
+    mccKpi('سهمیهٔ مصرف‌شده',c.quota_used), mccKpi('سهمیهٔ کل',c.quota_limit),
+    mccKpi('در سقف سهمیه',c.at_quota,'bad'),
+    mccKpi('گروه‌های همکاری',co.domain_groups),
+    mccKpi('همکار فعال',co.active_helpers,'purple'),
+    mccKpi('همکاران مشتری',links.both),
+    mccKpi('ورود همکاری به سهمیه',sep.violations,sep.violations?'bad':'ok'),
+    mccKpi('توقف همکاری',stops.cooperation_stop?'روشن':'خاموش',stops.cooperation_stop?'bad':'ok'),
+    mccKpi('مکث فوروارد',stops.forwarding_paused?'روشن':'خاموش',stops.forwarding_paused?'warn':'ok')
+  ].join('');
 }
 function renderMccControl(data){
   const s=data.summary||{}; const cfg=data.configuration||{};
