@@ -14,7 +14,13 @@ import pytest
 
 from mpp.cooperation import router as coop_router
 from mpp.cooperation import texts as coop_texts
-from mpp.cooperation.models import CooperationNotification, CooperationReport
+from mpp.cooperation.models import (
+    BotGroupMembership,
+    CooperationBot,
+    CooperationGroup,
+    CooperationNotification,
+    CooperationReport,
+)
 from mpp.cooperation.notify import CooperationNotifier
 
 
@@ -79,6 +85,24 @@ def coop(app):
     app.cooperation.set_setting("domain_invite_only", False, actor="test")
     app.cooperation.matrix.sleep = lambda _seconds: None
     return app
+
+
+def _needs_fix_group(app, title: str = "گروه بی‌شناسه", marker: str = "x1") -> int:
+    """A real row that no bot can check: no @name, no numeric id."""
+    with app.db.session() as session:
+        row = CooperationGroup(
+            platform="telegram",
+            external_id=f"unusable-{marker}",
+            title=title,
+            invite_link="",
+            enabled=True,
+            status="needs_review",
+            source="panel",
+            id_kind="unknown",
+        )
+        session.add(row)
+        session.commit()
+        return int(row.id)
 
 
 def _task(app, *, title="گروه الف", chat="-1005001", link="+coop_a", user="5001"):
@@ -418,6 +442,149 @@ def test_the_same_buttons_work_inside_a_customer_sub_bot(coop):
     handle_update(config, callback(5601, "co:back"), call, app=app)
     assert sent and "reply_markup" in sent[-1]
     assert "co:" not in sent[-1]["text"]
+
+
+# ------------------------------------------------------- needs-fix repair
+
+def test_the_needs_fix_queue_is_visible_only_to_the_owner(coop):
+    app = coop
+    group_id = _needs_fix_group(app, title="گروه بی‌لینک")
+
+    denied = _call(app, "co:fix", user_id="5001", is_admin=False)
+    assert denied["kind"] == "alert"
+
+    view = _call(app, "co:fix", user_id="1", is_admin=True)
+    assert view["kind"] == "text"
+    assert "گروه بی‌لینک" in view["text"]
+    callbacks = {button.get("callback_data") for button in _buttons(view["markup"])}
+    assert f"co:fixone:{group_id}" in callbacks
+
+
+def test_a_public_name_fixes_the_group_and_requeues_it(coop):
+    app = coop
+    group_id = _needs_fix_group(app)
+    prompt = _call(app, f"co:fixone:{group_id}", user_id="1", is_admin=True)
+    assert "شناسهٔ تازهٔ گروه" in prompt["text"]
+    assert app.cooperation.pending_fix("1") == group_id
+
+    answer = coop_router.handle_admin_text(app.cooperation, "1", "@real_group")
+
+    assert answer is not None
+    assert "قابل بررسی" in answer[0]
+    with app.db.session() as session:
+        group = session.get(CooperationGroup, group_id)
+    assert group.external_id == "@real_group"
+    assert group.id_kind == "username"
+    assert app.cooperation.pending_fix("1") is None
+    fixed_ids = {row["id"] for row in app.cooperation.needs_fix(limit=50)}
+    assert group_id not in fixed_ids
+
+
+def test_an_invite_link_alone_keeps_the_group_out_of_the_queue(coop):
+    app = coop
+    group_id = _needs_fix_group(app)
+    _call(app, f"co:fixone:{group_id}", user_id="1", is_admin=True)
+
+    answer = coop_router.handle_admin_text(
+        app.cooperation, "1", "https://t.me/+onlyinvite"
+    )
+
+    assert answer is not None
+    assert "هنوز" in answer[0]
+    with app.db.session() as session:
+        group = session.get(CooperationGroup, group_id)
+    assert group.id_kind == "invite"
+    assert "https://t.me/+onlyinvite" in (group.invite_link or "")
+    assert app.cooperation.pending_fix("1") is None
+
+
+def test_a_bad_identifier_keeps_the_prompt_open(coop):
+    app = coop
+    group_id = _needs_fix_group(app)
+    _call(app, f"co:fixone:{group_id}", user_id="1", is_admin=True)
+
+    answer = coop_router.handle_admin_text(app.cooperation, "1", "سلام")
+
+    assert answer is not None
+    assert "⛔" in answer[0]
+    assert app.cooperation.pending_fix("1") == group_id
+    with app.db.session() as session:
+        assert session.get(CooperationGroup, group_id).id_kind == "unknown"
+
+
+def test_a_private_chat_link_is_refused_with_its_reason(coop):
+    app = coop
+    group_id = _needs_fix_group(app)
+    _call(app, f"co:fixone:{group_id}", user_id="1", is_admin=True)
+
+    answer = coop_router.handle_admin_text(
+        app.cooperation, "1", "https://t.me/c/1234567890/5"
+    )
+
+    assert answer is not None and "خصوصی" in answer[0]
+    assert app.cooperation.pending_fix("1") == group_id
+
+
+def test_no_pending_fix_leaves_other_owner_messages_alone(coop):
+    app = coop
+    assert coop_router.handle_admin_text(app.cooperation, "1", "@anything") is None
+
+
+# ------------------------------------------------------- live membership
+def test_the_live_membership_update_reaches_the_matrix(coop):
+    from mpp.collectors.telegram_updates import apply_membership_update
+
+    app = coop
+    _bot(app, "bot_live", "100009")
+    group_id = _group(app, "گروه زنده", "-1005009", "+live")
+    with app.db.session() as session:
+        bot = session.query(CooperationBot).filter_by(username="bot_live").one()
+        bot.bot_user_id = "100009"
+        session.commit()
+        bot_id = int(bot.id)
+
+    joined = apply_membership_update(
+        app,
+        {
+            "chat": {"id": -1005009, "username": "live_group"},
+            "new_chat_member": {"user": {"id": 100009}, "status": "member"},
+        },
+        source="collector:bot_live",
+    )
+    assert joined["applied"] is True
+    assert joined["group_id"] == group_id
+    assert joined["status"] == "verified"
+
+    kicked = apply_membership_update(
+        app,
+        {
+            "chat": {"id": -1005009, "username": "live_group"},
+            "new_chat_member": {"user": {"id": 100009}, "status": "kicked"},
+        },
+        source="collector:bot_live",
+    )
+    assert kicked["status"] == "bot_removed"
+    with app.db.session() as session:
+        cell = session.query(BotGroupMembership).one()
+    assert int(cell.group_id) == group_id and int(cell.bot_id) == bot_id
+    assert cell.status == "bot_removed"
+
+
+def test_an_unknown_chat_is_ignored_by_the_live_path(coop):
+    from mpp.collectors.telegram_updates import apply_membership_update
+
+    app = coop
+    _bot(app, "bot_live2", "100010")
+    result = apply_membership_update(
+        app,
+        {
+            "chat": {"id": -1009999999},
+            "new_chat_member": {"user": {"id": 100010}, "status": "member"},
+        },
+    )
+    assert result["applied"] is False
+    with app.db.session() as session:
+        assert session.query(BotGroupMembership).all() == []
 
 
 def test_task_view_is_plain_text_and_never_mentions_a_token(coop):

@@ -971,6 +971,15 @@ class AdminBot:
         else:
             await self.send(chat_id, "⛔️ شما در فهرست مدیران نیستید.")
 
+    async def _member(self, user_id: Any, *, refresh: bool = False) -> bool | None:
+        """The channel check is a network call: keep it off the event loop.
+
+        ``MembershipGate.check`` uses ``urllib`` with a timeout, so calling it
+        directly froze every other chat for the length of that timeout when the
+        API was slow (K-093).
+        """
+        return await asyncio.to_thread(self.membership.check, user_id, refresh=refresh)
+
     async def handle_update(self, update: dict[str, Any]) -> None:
         callback = update.get("callback_query")
         if callback:
@@ -981,12 +990,12 @@ class AdminBot:
             if chat_id and user_id and not self._allowed(user_id):
                 if data == "join:check":
                     await self._answer(str(callback.get("id") or ""), "")
-                    if self.membership.check(user_id, refresh=True):
+                    if await self._member(user_id, refresh=True):
                         await self.control_panel.start(chat_id, user_id, user=user)
                     else:
                         await self.send(chat_id, GATE_TEXT, reply_markup=GATE_MARKUP)
                     return
-                if self.membership.check(user_id) is False:
+                if await self._member(user_id) is False:
                     await self._answer(str(callback.get("id") or ""), "")
                     await self.send(chat_id, GATE_TEXT, reply_markup=GATE_MARKUP)
                     return
@@ -1013,7 +1022,7 @@ class AdminBot:
             # One gate for every customer entry point: /start, the Help Us
             # flow, receipts and the assistant all sit behind the channel.
             opening = str(message.get("text") or "").strip().startswith("/start")
-            if self.membership.check(user_id, refresh=opening) is False:
+            if await self._member(user_id, refresh=opening) is False:
                 await self.send(chat_id, GATE_TEXT, reply_markup=GATE_MARKUP)
                 return
         if chat_id and user_id and self.hub.expects_photo(user_id):
@@ -1166,6 +1175,21 @@ class AdminBot:
         elif text.startswith("/"):
             await self._send_menu(chat_id, "دستور ناشناخته. /help را ببینید.")
         else:
+            # A group waiting for a new identifier: the owner's next plain
+            # message is that identifier. With no fix in progress this returns
+            # None and the normal home screen shows.
+            service = getattr(self.app, "cooperation", None)
+            handled = None
+            if service is not None:
+                try:
+                    handled = await asyncio.to_thread(
+                        coop_router.handle_admin_text, service, str(user_id), text
+                    )
+                except Exception:  # noqa: BLE001 - never lose the home screen
+                    log.exception("cooperation fix text failed")
+            if handled is not None:
+                await self.send(chat_id, handled[0], reply_markup=handled[1])
+                return
             await self.control_panel.admin_home(chat_id)
 
     @staticmethod

@@ -123,7 +123,12 @@ def welcome_view(*, is_admin: bool = False) -> tuple[str, dict[str, Any]]:
         [{"text": "✉️ ارتباط با مدیریت", "callback_data": "co:contact"}],
     ]
     if is_admin:
-        rows.append([{"text": "🚩 گزارش‌های همکاران", "callback_data": "co:reports"}])
+        rows.append(
+            [
+                {"text": "🚩 گزارش‌های همکاران", "callback_data": "co:reports"},
+                {"text": "🔧 گروه‌های نیازمند اصلاح", "callback_data": "co:fix"},
+            ]
+        )
     rows.append(_back_row())
     return WELCOME_TEXT, {"inline_keyboard": rows}
 
@@ -433,6 +438,75 @@ def rank_view(rows: list[dict[str, Any]], *, me_id: str = "") -> tuple[str, dict
             _back_row(),
         ]
     }
+
+
+def fix_list_view(rows: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:
+    """Groups nobody can check because they carry no usable identifier."""
+    if not rows:
+        return (
+            "✅ گروهی در صف «نیازمند اصلاح» نیست.",
+            {"inline_keyboard": [[{"text": "⬅️ بازگشت به منو", "callback_data": "co:back"}]]},
+        )
+    lines = [f"🔧 گروه‌های نیازمند اصلاح ({len(rows)})", ""]
+    lines.append(
+        "این گروه‌ها نه «@نام» دارند نه آیدی عددی، پس هیچ رباتی نمی‌تواند "
+        "عضویتش را بررسی کند و مأموریت نمی‌گیرند."
+    )
+    lines.append("")
+    keyboard: list[list[dict[str, Any]]] = []
+    for row in rows:
+        group_id = int(row.get("id") or 0)
+        title = str(row.get("title") or row.get("external_id") or "گروه")
+        lines.append(f"#{group_id} — {title} (نوع: {row.get('id_kind') or 'unknown'})")
+        keyboard.append(
+            [
+                {
+                    "text": f"✏️ اصلاح #{group_id}",
+                    "callback_data": f"co:fixone:{group_id}",
+                }
+            ]
+        )
+    keyboard.append([{"text": "⬅️ بازگشت به منو", "callback_data": "co:back"}])
+    return "\n".join(lines), {"inline_keyboard": keyboard}
+
+
+def fix_prompt_view(group_id: int) -> tuple[str, dict[str, Any]]:
+    text = (
+        f"✏️ شناسهٔ تازهٔ گروه #{int(group_id)} را بفرست.\n\n"
+        "یکی از این‌ها کار می‌کند:\n"
+        "• @نام گروه (ربات باید در آن باشد)\n"
+        "• لینک عمومی مثل https://t.me/groupname\n"
+        "• آیدی عددی مثل -1001234567890\n\n"
+        "لینک دعوت خصوصی (t.me/+…) فقط لینک را ثبت می‌کند و گروه تا وقتی "
+        "«@نام» یا آیدی نداشته باشد بررسی‌شدنی نیست."
+    )
+    return text, {
+        "inline_keyboard": [
+            [{"text": "⬅️ بازگشت", "callback_data": "co:fix"}],
+        ]
+    }
+
+
+def fix_result_view(outcome: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    group = outcome.get("group") or {}
+    title = str(group.get("title") or group.get("external_id") or "گروه")
+    keyboard = {
+        "inline_keyboard": [
+            [{"text": "🔧 فهرست اصلاح", "callback_data": "co:fix"}],
+            [{"text": "⬅️ بازگشت به منو", "callback_data": "co:back"}],
+        ]
+    }
+    if outcome.get("state") == "fixed":
+        text = (
+            f"✅ «{title}» حالا قابل بررسی است (نوع: {outcome.get('id_kind')}).\n"
+            "در اسکن بعدی، عضویت ربات‌ها با Bot API سنجیده می‌شود."
+        )
+        return text, keyboard
+    text = (
+        f"⚠️ «{title}» لینک دعوت گرفت، اما هنوز «@نام» یا آیدی عددی ندارد؛ "
+        "تا آن موقع مأموریت نمی‌گیرد."
+    )
+    return text, keyboard
 
 
 def reports_view(rows: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:

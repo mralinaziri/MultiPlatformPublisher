@@ -13,7 +13,29 @@ LAST_POLL_KEY = "telegram_last_poll"
 LAST_ERROR_KEY = "telegram_last_poll_error"
 POLL_FAILURES_KEY = "telegram_poll_failures"
 
-ALLOWED_UPDATES = ["message", "callback_query", "channel_post"]
+# ``getUpdates`` only returns the kinds listed here, so the membership update is
+# named explicitly: without it Telegram never tells a bot that an admin removed
+# it, and the matrix would wait for the next scheduled scan (phase 3, item 1).
+ALLOWED_UPDATES = ["message", "callback_query", "channel_post", "my_chat_member"]
+
+
+def apply_membership_update(app, payload: dict, *, source: str = "collector") -> dict:
+    """Route one ``my_chat_member`` payload into the cooperation matrix.
+
+    Telegram sends this update to the bot whose own membership changed, and this
+    poller runs with that bot's token, so the answer is trustworthy without any
+    extra call. A missing module or a broken answer is logged and ignored: the
+    update loop must keep running.
+    """
+    matrix = getattr(getattr(app, "cooperation", None), "matrix", None)
+    apply = getattr(matrix, "apply_chat_member", None)
+    if not callable(apply) or not payload:
+        return {"applied": False, "reason": "no_matrix"}
+    try:
+        return apply({"my_chat_member": payload}, source=source) or {}
+    except Exception:  # noqa: BLE001 - one bad update never stops polling
+        log.exception("membership update could not be stored")
+        return {"applied": False, "reason": "error"}
 
 
 class BotUpdatePoller:
@@ -198,6 +220,11 @@ class BotUpdatePoller:
             "%s membership changed: chat_id=%s title=%s %s -> %s",
             self.label, chat_id, title, old or "?", new or "?",
         )
+        # The live path: the matrix is written now, not at the next scan.
+        if self.app is not None:
+            apply_membership_update(
+                self.app, payload, source=f"collector:{self.label}"[:24]
+            )
         # A membership row is also a durable breadcrumb for the operator.
         if self.app is None or chat_id is None:
             return

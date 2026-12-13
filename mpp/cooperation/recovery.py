@@ -28,6 +28,7 @@ REASON_LABELS_FA: dict[str, str] = {
     "token_invalid": "توکن ربات نامعتبر است",
     "refuses_bots": "گروه ربات نمی‌پذیرد",
     "flood_wait": "محدودیت نرخ تلگرام (Flood Wait)",
+    "api_unavailable": "API تلگرام در دسترس نیست",
     "unknown": "وضعیت نامشخص",
 }
 
@@ -43,6 +44,7 @@ ACTION_LABELS_FA: dict[str, str] = {
     "token_invalid": "توکن ربات را در پنل ربات‌ها تازه کن",
     "refuses_bots": "گروه را غیرفعال کن (گزارش همکار تأیید شد)",
     "flood_wait": "چرخهٔ بعدی خودکار ادامه می‌دهد",
+    "api_unavailable": "شبکه یا تونل را بررسی کن؛ چرخهٔ بعدی خودکار ادامه می‌دهد",
     "unknown": "بررسی دستی مدیر لازم است",
 }
 
@@ -86,6 +88,11 @@ def classify(answer: dict[str, Any], *, was_verified: bool = False) -> Recovery:
             "flood_wait", "unknown", retry_after=int(retry_after), stop_cycle=True,
             detail={"code": code},
         )
+    if code == "network":
+        # No answer from Telegram: not a verdict, and hammering it wastes the
+        # budget. The next tick tries again.
+        return Recovery("api_unavailable", "unknown", retry_after=60,
+                        stop_cycle=True, detail={"code": code})
     if code == "429" or "too many requests" in text or "flood" in text:
         # No retry_after given: still stop the cycle, the next tick continues.
         return Recovery("flood_wait", "unknown", retry_after=60, stop_cycle=True,
@@ -103,6 +110,25 @@ def classify(answer: dict[str, Any], *, was_verified: bool = False) -> Recovery:
         return Recovery("missing", "missing", detail={"code": code})
     return Recovery("unknown", "unknown", owner_action=True,
                     detail={"code": code, "text": text[:180]})
+
+
+def classify_chat(answer: dict[str, Any]) -> Recovery:
+    """Turn one ``getChat`` answer into a reason before the cells are checked."""
+    status = str(answer.get("status") or "unknown")
+    code = str(answer.get("error_code") or "")
+    if status == "gone":
+        return Recovery("group_gone", "unknown", owner_action=True,
+                        detail={"code": code})
+    if status == "forbidden":
+        return Recovery("no_rights", "needs_review", owner_action=True,
+                        detail={"code": code})
+    if code == "network":
+        return Recovery("api_unavailable", "unknown", retry_after=60,
+                        stop_cycle=True, detail={"code": code})
+    if code == "no_token":
+        return Recovery("token_invalid", "unknown", owner_action=True,
+                        detail={"code": code})
+    return Recovery("unknown", "unknown", detail={"code": code})
 
 
 def classify_report(reason: str) -> Recovery:

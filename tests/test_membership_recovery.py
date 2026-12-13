@@ -71,6 +71,43 @@ def test_anything_else_is_unknown_and_never_verified():
     assert decision.cell_status != "verified"
 
 
+def test_a_network_outage_is_not_a_verdict_and_stops_the_cycle():
+    decision = recovery.classify({"status": "unknown", "error_code": "network"})
+    assert decision.reason == "api_unavailable"
+    assert decision.cell_status == "unknown"
+    assert decision.stop_cycle is True
+    assert decision.label_fa
+
+
+def test_get_chat_tells_a_deleted_group_from_a_missing_bot():
+    gone = recovery.classify_chat({"status": "gone", "error_code": "400"})
+    assert gone.reason == "group_gone"
+    assert gone.owner_action is True
+
+    forbidden = recovery.classify_chat({"status": "forbidden", "error_code": "403"})
+    assert forbidden.reason == "no_rights"
+
+    fine = recovery.classify_chat({"status": "ok", "type": "supergroup"})
+    assert fine.stop_cycle is False
+    assert fine.cell_status == "unknown"
+
+
+def test_get_chat_maps_a_transport_error_to_api_unavailable():
+    class Transport(Exception):
+        code = None
+
+    def call(token, method, fields):
+        raise Transport("Connection timed out")
+
+    verifier = BotMembershipVerifier(call=call)
+    verifier._token = lambda bot: "123:secret"       # noqa: SLF001 - test seam
+    answer = verifier.check_chat("-100123", {"id": 1})
+
+    assert answer["status"] == "unknown"
+    assert answer["error_code"] == "network"
+    assert recovery.classify(answer).reason == "api_unavailable"
+
+
 def test_a_click_report_is_only_a_claim():
     decision = recovery.classify_report("refuses_bots")
     assert decision.reason == "refuses_bots"
