@@ -5,6 +5,48 @@
 
 ---
 
+## [Unreleased] — ۲۰۲۶-۱۲-۱۰
+
+### Added — فاز ۲: ماتریس عضویت (گروه × ربات) و توزیع با امتیاز
+
+- **چرا:** در ۱۳۹ گروه واقعی، `coop_group_bots` خالی بود و `coop_groups` فقط یک
+  وضعیت کلی داشت؛ «کدام ربات در کدام گروه هست» هیچ‌جا ثبت نمی‌شد و مأموریت
+  بدون پاسخ واقعی Bot API بسته می‌شد. ۱۲۴ گروه هم شناسهٔ قابل‌بررسی
+  (`@نام` یا `chat_id`) نداشتند و بی‌صدا در صف می‌ماندند.
+- **مهاجرت v32 (`migrations._membership_engine`) — فقط افزودنی:** سه جدول تازهٔ
+  `bot_group_memberships` (منبع حقیقت هر خانه)، `membership_checks` (تاریخ
+  فقط‌افزودنی بررسی‌ها) و `membership_events` (تغییر وضعیت)؛ ستون‌های تازه در
+  `coop_groups` (`id_kind`, `priority`, `difficulty`, `last_checked_at`,
+  `next_check_at`)، `coop_bots` (`token_state`, `last_error_code`) و `coop_tasks`
+  (`expires_at`, `completed_at`, `released_at`, `release_reason`, `score`)؛
+  دو ایندکس. ردیف‌های قدیمی `coop_group_bots` کپی می‌شوند و آن جدول برای پنل
+  دسکتاپ دست‌نخورده می‌ماند. `destinations`، `helpers` و `helper_tasks` هیچ
+  تغییری نمی‌گیرند.
+- **`id_kind`:** `id_kind_of(external_id, invite_link)` هر گروه را به
+  `username` / `chat_id` / `invite` / `unknown` تقسیم می‌کند. فقط دو حالت اول
+  مأموریت می‌گیرند؛ بقیه در «نیازمند اصلاح» می‌آیند تا مالک شناسه را درست کند
+  (روی کپی دیتابیس واقعی: ۱۵ `chat_id`، ۱۲۴ `unknown`).
+- **موتور:** `mpp/cooperation/matrix.py` — `scan_group`/`scan_due` هر خانه را با
+  `BotMembershipVerifier.verify_bot` (Bot API، توکن همان ربات) می‌سنجد، تاریخچه
+  می‌نویسد، رویداد تغییر می‌سازد و به `coop_group_bots` آینه می‌کند.
+  `mpp/cooperation/recovery.py` پاسخ خام را به تصمیم تبدیل می‌کند
+  (`bot_removed`, `missing`, `flood_wait`, `token_invalid`, `no_rights`,`unknown`).
+- **توزیع:** `mpp/cooperation/distribution.py` امتیاز گروه را از تعداد ربات
+  غایب، اولویت مالک، کهنگی بررسی، سختی و انتظار می‌سازد (وزن‌ها از تنظیمات)؛
+  `_free_group_ids` جای `ORDER BY RANDOM()` را گرفت. سقف‌های
+  `max_open_tasks_per_helper`/`max_daily_tasks` (۰ = بی‌سقف) هم روی مسیر
+  تحویل مأموریت بعدی اعمال می‌شوند.
+- **آزادسازی خودکار:** `release_expired` زودترینِ `expires_at`/`deadline_at` را
+  می‌گیرد و `CooperationHealth.tick` در `_maintenance_loop` (کنار
+  `onboarding.verify_due`) مأموریت منقضی را برمی‌گرداند و گروه‌های سررسیده را
+  اسکن می‌کند؛ مأموریت کسی که پاسخ نمی‌دهد گروه را قفل نمی‌کند.
+- **تست واقعی:** `python -m pytest tests -q --deselect
+  "tests/test_admin_bot.py::test_verified_five_hands_out_the_next_five_and_then_the_code"`
+  → ۹۷۲ passed، ۲۱۹ ثانیه، exit 0. `python -m ruff check .` → All checks passed.
+  مهاجرت روی کپی دیتابیس واقعی: `31 -> 32`، اجرای دوم بی‌اثر، شمارش‌ها یکسان.
+  تست استثناشده از قبل روی برنچ پایه هم بدون شبکه هنگ می‌کند (K-093)، پس با
+  فاز ۲ مرتبط نیست و در همین تغییر رفع نشد.
+
 ## [Unreleased] — ۲۰۲۶-۱۲-۰۹
 
 ### Added — ریشهٔ پر شدن صف: مقصد مرده بعد از ۵ خطای دسترسی از چرخهٔ ارسال کنار می‌رود
