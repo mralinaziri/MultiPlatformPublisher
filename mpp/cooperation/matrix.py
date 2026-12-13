@@ -37,11 +37,13 @@ from .models import (
     MembershipEvent,
     id_kind_of,
 )
-from .recovery import Recovery, classify
+from .recovery import Recovery, classify, classify_chat
 
 log = logging.getLogger(__name__)
 
 ASSIGNABLE_KINDS = ("username", "chat_id")
+# getChatMember statuses that mean "inside the chat".
+VERIFIED_STATUSES = {"creator", "administrator", "member"}
 # Legacy ``coop_group_bots`` values, so the desktop panel keeps working.
 LEGACY_STATUS = {
     "verified": "verified",
@@ -190,6 +192,130 @@ class MembershipMatrix:
         answer.setdefault("error", "")
         return answer
 
+    def _chat_state(self, bots: list[dict[str, Any]], external_id: str) -> dict[str, Any]:
+        """Ask ``getChat`` once for the group, with the first token that answers.
+
+        A verifier that cannot do it (a test double) simply answers "skipped",
+        so the per-bot scan runs exactly as before.
+        """
+        check = getattr(self.verifier, "check_chat", None)
+        if not callable(check):
+            return {"status": "skipped"}
+        for bot in bots:
+            try:
+                answer = check(external_id, bot)
+            except Exception:  # noqa: BLE001 - an unreadable answer is "unknown"
+                log.debug("cooperation: getChat failed for group %s", external_id)
+                return {"status": "unknown"}
+            if not isinstance(answer, dict):
+                return {"status": "unknown"}
+            if answer.get("status") in {"ok", "gone", "forbidden"}:
+                return answer
+            if answer.get("error_code") == "network":
+                return answer
+        return {"status": "unknown"}
+
+    # ------------------------------------------------------ live update stream
+    def apply_chat_member(
+        self, update: dict[str, Any], *, source: str = "webhook"
+    ) -> dict[str, Any]:
+        """Record one ``my_chat_member`` update the moment it arrives.
+
+        Telegram sends this to a bot whose own membership changed, so it is the
+        fastest real signal: a bot removed by a group admin flips its cell to
+        ``bot_removed`` without waiting for the next scan. The function is pure
+        apart from the database write, and returns what it did, so a caller can
+        log it. Phase 2 has no update source wired to it yet (that is the
+        webhook of phase 3); the scan in :meth:`scan_group` stays the fallback.
+        """
+        body = (update or {}).get("my_chat_member") or {}
+        chat = body.get("chat") or {}
+        member = body.get("new_chat_member") or {}
+        user = member.get("user") or {}
+        chat_id = str(chat.get("id") or "").strip()
+        username = str(chat.get("username") or "").strip()
+        bot_user_id = str(user.get("id") or "").strip()
+        status = str(member.get("status") or "").strip()
+        if not chat_id or not bot_user_id or not status:
+            return {"applied": False, "reason": "incomplete_update"}
+        refs = [chat_id]
+        if username:
+            refs.extend([f"@{username}", f"@{username.lower()}"])
+        with self.db.session() as session:
+            bot = (
+                session.query(CooperationBot)
+                .filter(CooperationBot.bot_user_id == bot_user_id)
+                .first()
+            )
+            group = (
+                session.query(CooperationGroup)
+                .filter(
+                    CooperationGroup.deleted_at.is_(None),
+                    CooperationGroup.external_id.in_(refs),
+                )
+                .first()
+            )
+            if bot is None or group is None:
+                return {"applied": False, "reason": "not_tracked"}
+            previous = (
+                session.query(BotGroupMembership)
+                .filter(
+                    BotGroupMembership.group_id == int(group.id),
+                    BotGroupMembership.bot_id == int(bot.id),
+                )
+                .first()
+            )
+            was_verified = bool(
+                previous is not None
+                and (previous.status == "verified" or previous.last_verified_at)
+            )
+            now = self._now()
+            if status in VERIFIED_STATUSES:
+                cell_status, reason = "verified", "verified"
+            elif was_verified:
+                cell_status, reason = "bot_removed", "bot_removed"
+            else:
+                cell_status, reason = "missing", "missing"
+            cell = upsert_presence(
+                session, group_id=int(group.id), bot_id=int(bot.id),
+                status=cell_status, source=source, now=now,
+                error_code=reason if cell_status != "verified" else "",
+                error_text=f"my_chat_member: {status}",
+            )
+            session.add(
+                MembershipCheck(
+                    group_id=int(group.id),
+                    bot_id=int(bot.id),
+                    external_id=str(group.external_id or "")[:256],
+                    status=cell_status,
+                    source=source,
+                    error_code=status[:64],
+                    error_text="my_chat_member",
+                    attempt=int(cell.attempt_count or 1),
+                    created_at=now,
+                )
+            )
+            if reason == "bot_removed":
+                session.add(
+                    MembershipEvent(
+                        kind="bot_removed", group_id=int(group.id),
+                        bot_id=int(bot.id), actor=source,
+                        detail_json=json.dumps(
+                            {"chat": chat_id, "status": status},
+                            ensure_ascii=False,
+                        ),
+                        created_at=now,
+                    )
+                )
+            session.commit()
+            return {
+                "applied": True,
+                "group_id": int(group.id),
+                "bot_id": int(bot.id),
+                "status": cell_status,
+                "reason": reason,
+            }
+
     def scan_group(self, group_id: int, *, source: str = "scheduler") -> dict[str, Any]:
         """Check every active bot in one group and record the answers."""
         with self.db.session() as session:
@@ -226,6 +352,58 @@ class MembershipMatrix:
                 return {
                     "group_id": int(group_id), "checked": 0,
                     "reason": "unaddable", "bots": len(bots),
+                }
+
+            chat_answer = self._chat_state(bots, external_id)
+            chat_decision = classify_chat(chat_answer)
+            if chat_decision.reason in {"group_gone", "no_rights"}:
+                # The group itself is unreachable: no bot can be checked, and
+                # the owner must fix the row. Every cell says why.
+                for bot in bots:
+                    upsert_presence(
+                        session, group_id=int(group.id), bot_id=bot["id"],
+                        status=chat_decision.cell_status, source=source, now=now,
+                        error_code=chat_decision.reason,
+                        error_text=chat_decision.label_fa,
+                    )
+                session.add(
+                    MembershipEvent(
+                        kind=chat_decision.reason, group_id=int(group.id),
+                        bot_id=None, actor=source,
+                        detail_json=json.dumps(
+                            {
+                                "chat": external_id,
+                                "code": chat_answer.get("error_code"),
+                            },
+                            ensure_ascii=False,
+                        ),
+                        created_at=now,
+                    )
+                )
+                group.status = "needs_review"
+                group.last_error = chat_decision.label_fa
+                group.last_checked_at = now
+                group.next_check_at = now + timedelta(
+                    hours=self.setting_int("check_interval_hours", 24)
+                )
+                session.commit()
+                return {
+                    "group_id": int(group_id), "checked": 0,
+                    "reason": chat_decision.reason, "bots": len(bots),
+                    "owner_action": chat_decision.action_fa,
+                }
+            if chat_decision.stop_cycle:
+                # Network outage or a dead token: nothing is recorded as a
+                # verdict, the group is retried after the delay.
+                group.last_checked_at = now
+                group.next_check_at = now + timedelta(
+                    seconds=int(chat_decision.retry_after or 60)
+                )
+                session.commit()
+                return {
+                    "group_id": int(group_id), "checked": 0,
+                    "reason": chat_decision.reason,
+                    "retry_after": chat_decision.retry_after,
                 }
 
             results: list[tuple[dict[str, Any], dict[str, Any], Recovery, bool]] = []

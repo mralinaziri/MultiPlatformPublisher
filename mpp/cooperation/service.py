@@ -124,6 +124,13 @@ class _VerifierProxy:
     def verify_group(self, external_id: str, bots: list[dict[str, Any]]):
         return self._target().verify_group(external_id, bots)
 
+    def check_chat(self, external_id: str, bot: dict[str, Any]) -> dict[str, Any]:
+        """getChat, only when the attached verifier can do it."""
+        check = getattr(self._target(), "check_chat", None)
+        if callable(check):
+            return check(external_id, bot)
+        return {"status": "skipped"}
+
 
 class CooperationService:
     def __init__(self, db, state=None, *, clock=None) -> None:

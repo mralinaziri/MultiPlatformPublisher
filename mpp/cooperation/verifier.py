@@ -84,6 +84,45 @@ class BotMembershipVerifier:
         result = payload.get("result") or {}
         return result if isinstance(result, dict) else {}
 
+    def check_chat(self, external_id: str, bot: dict[str, Any]) -> dict[str, Any]:
+        """Does the chat still exist, and may this bot see it? (``getChat``)
+
+        ``getChatMember`` alone cannot tell a deleted group from a bot that was
+        removed: both answer ``400``. Asking for the chat itself first gives the
+        owner the right reason (group gone, no rights, or a dead token) before
+        every cell is marked missing for the wrong cause.
+
+        Returns ``{"status": ok|gone|forbidden|unknown, "type", "error",
+        "error_code"}``.
+        """
+        answer: dict[str, Any] = {
+            "status": "unknown", "type": "", "error": "", "error_code": "",
+        }
+        token = self._token(bot)
+        if not token:
+            answer["error"] = "توکن ربات در دسترس نیست"
+            answer["error_code"] = "no_token"
+            return answer
+        try:
+            payload = self._request(token, "getChat", {"chat_id": external_id})
+        except Exception as exc:  # noqa: BLE001 - classified here
+            code = getattr(exc, "code", None)
+            text = str(getattr(exc, "description", None) or exc)
+            lowered = text.lower()
+            answer["error"] = text[:180]
+            answer["error_code"] = str(code or type(exc).__name__)
+            if _is_network(exc):
+                answer["error_code"] = "network"
+            elif code == 403 or "not enough rights" in lowered or "forbidden" in lowered:
+                answer["status"] = "forbidden"
+            elif code in (400, 404) or "chat not found" in lowered or "invalid" in lowered:
+                answer["status"] = "gone"
+            return answer
+        chat = (payload or {}).get("result") or {}
+        answer["status"] = "ok"
+        answer["type"] = str(chat.get("type") or "")
+        return answer
+
     # -------------------------------------------------------------- one answer
     def verify_bot(self, external_id: str, bot: dict[str, Any]) -> dict[str, Any]:
         """Ask Telegram about **one** bot in **one** chat, with that bot's token.
@@ -186,6 +225,11 @@ def _classify(exc: Exception, answer: dict[str, Any]) -> dict[str, Any]:
     answer["error"] = text[:180]
     answer["error_code"] = str(number or type(exc).__name__)
     lowered = text.lower()
+    if _is_network(exc):
+        # No answer is not an answer: the cell stays unknown, the cycle stops.
+        answer["status"] = "unknown"
+        answer["error_code"] = "network"
+        return answer
     if number == 429 or "too many requests" in lowered or "flood" in lowered:
         answer["status"] = "unknown"
         return answer
@@ -201,6 +245,23 @@ def _classify(exc: Exception, answer: dict[str, Any]) -> dict[str, Any]:
         return answer
     answer["status"] = "unknown"
     return answer
+
+
+def _is_network(exc: Exception) -> bool:
+    """A transport/API outage, not a verdict about the group."""
+    if isinstance(exc, (ConnectionError, TimeoutError, OSError)):
+        return True
+    name = type(exc).__name__.lower()
+    if any(word in name for word in ("connect", "timeout", "url", "network")):
+        return True
+    text = str(getattr(exc, "description", None) or exc).lower()
+    return any(
+        word in text
+        for word in (
+            "timed out", "timeout", "connection", "temporary failure",
+            "name resolution", "unreachable", "ssl", "proxy",
+        )
+    )
 
 
 def _safe_error(exc: Exception) -> str:
