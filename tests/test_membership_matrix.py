@@ -40,6 +40,17 @@ class ScriptedVerifier:
         return base
 
 
+class ChatAwareVerifier(ScriptedVerifier):
+    """A scripted verifier that also answers ``getChat``."""
+
+    def __init__(self, chat: dict, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.chat = chat
+
+    def check_chat(self, external_id, bot):
+        return dict(self.chat)
+
+
 def _bot(app, name: str, user_id: str) -> int:
     app.bots.add(
         name, f"12345:AA{name}bbCCddEEffGG",
@@ -240,6 +251,98 @@ def test_an_invalid_token_is_marked_on_the_bot(coop):
     assert cell.status == "unknown"
     assert row.token_state == "invalid"
     assert [event.kind for event in events] == ["token_invalid"]
+
+
+def test_a_deleted_group_is_reported_as_gone_and_not_as_missing_bots(coop):
+    app = coop
+    _bot(app, "g1", "930001")
+    group_id = _assignable_group(app)
+    app.cooperation.verifier = ChatAwareVerifier(
+        {"status": "gone", "error_code": "400"}
+    )
+
+    result = app.cooperation.scan_group(group_id, source="owner")
+
+    assert result["reason"] == "group_gone"
+    assert result["checked"] == 0
+    with app.db.session() as session:
+        group = session.get(CooperationGroup, group_id)
+        events = session.query(MembershipEvent).all()
+        checks = session.query(MembershipCheck).all()
+    assert group.status == "needs_review"
+    assert [event.kind for event in events] == ["group_gone"]
+    # No cell was guessed from a chat that does not answer.
+    assert checks == []
+
+
+def test_a_network_outage_writes_no_verdict_and_retries_later(coop):
+    app = coop
+    _bot(app, "g2", "930002")
+    group_id = _assignable_group(app)
+    app.cooperation.verifier = ChatAwareVerifier(
+        {"status": "unknown", "error_code": "network"}
+    )
+
+    result = app.cooperation.scan_group(group_id, source="owner")
+
+    assert result["reason"] == "api_unavailable"
+    assert result["checked"] == 0
+    with app.db.session() as session:
+        group = session.get(CooperationGroup, group_id)
+        cells = session.query(BotGroupMembership).all()
+    assert cells == []
+    assert group.next_check_at is not None
+    assert group.next_check_at > utcnow() - timedelta(minutes=1)
+
+
+def test_my_chat_member_marks_a_removed_bot_at_once(coop):
+    app = coop
+    bot_id = _bot(app, "g3", "930003")
+    # The real synced row carries the numeric id Telegram reports in an update.
+    with app.db.session() as session:
+        session.get(CooperationBot, bot_id).bot_user_id = "930003"
+        session.commit()
+    group_id = _assignable_group(app, chat="-1001111111111")
+    update = {
+        "my_chat_member": {
+            "chat": {"id": -1001111111111, "username": "coop_a"},
+            "new_chat_member": {"user": {"id": 930003}, "status": "member"},
+        }
+    }
+
+    first = app.cooperation.matrix.apply_chat_member(update)
+    assert first["applied"] is True
+    assert first["group_id"] == group_id
+    assert first["status"] == "verified"
+
+    update["my_chat_member"]["new_chat_member"]["status"] = "kicked"
+    second = app.cooperation.matrix.apply_chat_member(update)
+
+    assert second["status"] == "bot_removed"
+    with app.db.session() as session:
+        cell = session.query(BotGroupMembership).one()
+        events = session.query(MembershipEvent).all()
+        checks = session.query(MembershipCheck).all()
+    assert cell.status == "bot_removed"
+    assert [event.kind for event in events] == ["bot_removed"]
+    assert len(checks) == 2
+
+
+def test_my_chat_member_without_a_known_chat_changes_nothing(coop):
+    app = coop
+    bot_id = _bot(app, "g4", "930004")
+    with app.db.session() as session:
+        session.get(CooperationBot, bot_id).bot_user_id = "930004"
+        session.commit()
+    update = {
+        "my_chat_member": {
+            "chat": {"id": -1009999999999},
+            "new_chat_member": {"user": {"id": 930004}, "status": "member"},
+        }
+    }
+    assert app.cooperation.matrix.apply_chat_member(update)["applied"] is False
+    with app.db.session() as session:
+        assert session.query(BotGroupMembership).all() == []
 
 
 def test_matrix_counts_are_read_from_the_real_cells(coop):
