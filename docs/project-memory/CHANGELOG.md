@@ -5,6 +5,38 @@
 
 ---
 
+## [Unreleased] — ۲۰۲۶-۱۲-۱۳
+
+### Added — فاز ۳ تکمیل شد: منبع زندهٔ عضویت و مسیر اصلاح شناسه گروه
+
+- **چرا:** دو حلقه باز مانده بود. فاز ۲ فقط اسکن دوره‌ای را داشت، چون
+  `ALLOWED_UPDATES` در `getUpdates` شامل `my_chat_member` نبود و آپدیت حتی
+  به کد هم نمی‌رسید. و ۱۲۴ گروه از ۱۳۹ گروه شناسهٔ قابل‌بررسی نداشتند و هیچ
+  مسیری برای درست کردنشان نبود (فقط فهرست).
+- **منبع زندهٔ عضویت:** `ALLOWED_UPDATES` حالا `my_chat_member` را می‌گیرد و
+  `apply_membership_update(app, payload)` در `mpp/collectors/telegram_updates.py`
+  هر آپدیت را به `MembershipMatrix.apply_chat_member` می‌رساند. هر ربات با توکن
+  خودش poll می‌شود، پس منبع همان ربات است. خطای ذخیره فقط لاگ می‌شود و polling
+  متوقف نمی‌شود.
+- **مسیر اصلاح شناسه:** `CooperationService.fix_identifier` با
+  `parse_group_identifier` (`@name` / لینک عمومی / آیدی عددی / لینک دعوت، و
+  رد کردن `t.me/c/…` که عضویتش بررسی‌شدنی نیست)، `set_pending_fix` /
+  `pending_fix` / `clear_pending_fix`؛ در ربات مدیر «🔧 گروه‌های نیازمند اصلاح»
+  (`co:fix`) → `co:fixone:<id>` → پیام سادهٔ بعدی مدیر همان شناسه است
+  (`router.handle_admin_text`). گروه بعد از اصلاح فوراً در اسکن بعدی می‌آید؛
+  لینک دعوت تنهایی گروه را قابل‌مأموریت نمی‌کند و همین را به مدیر می‌گوید.
+- **بستن K-093 (تست هنگام‌کننده):** ریشه با `faulthandler` پیدا شد، نه حدس:
+  `AdminBot.handle_update` برای کاربر غیرمدیر `MembershipGate.check` را مستقیم
+  در حلقهٔ asyncio صدا می‌زد و آن یک `urlopen` واقعی است؛ تست هم گیت شبکه‌ای
+  جعلی نداشت. اکنون گیت با `asyncio.to_thread` اجرا می‌شود (حلقهٔ ربات دیگر
+  بلاک نمی‌شود) و helper تست یک `MembershipGate` جعلی دارد (`_fake_gate`).
+- **تست واقعی (بدون `--deselect`):** `python -m pytest tests -q` →
+  **۱۰۰۷ passed، ۱ skipped، ۷۲۳.۶ ثانیه، exit 0**. `python -m ruff check .` →
+  All checks passed. `scan_secrets.py --worktree` → clean. تست‌های تازه: ۹ تست
+  در `tests/test_coop_bot_flow.py` (صف اصلاح، اصلاح با نام، لینک دعوت تنها،
+  شناسهٔ غلط، لینک خصوصی، دو تست آپدیت زنده) و ۱ تست انتها-به-انتها در
+  `tests/test_admin_bot.py` (پیام مدیر → گروه اصلاح‌شده).
+
 ## [Unreleased] — ۲۰۲۶-۱۲-۱۰
 
 ### Added — فاز ۲: ماتریس عضویت (گروه × ربات) و توزیع با امتیاز

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import random
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -98,6 +99,46 @@ def _as_datetime(value: Any) -> datetime | None:
 
 class CooperationError(ValueError):
     """Owner- or volunteer-facing validation error."""
+
+
+def parse_group_identifier(raw: str) -> tuple[str, str]:
+    """Turn one pasted line into ``(external_id, invite_link)``.
+
+    ``@name`` and a public ``t.me/name`` become the public reference the Bot API
+    can check; ``t.me/+hash`` and ``t.me/joinchat/hash`` become an invite link;
+    a numeric ``-100…`` is a chat id. ``t.me/c/…`` is member-only and is refused:
+    a volunteer could never open it, so it must not look workable.
+    """
+    value = (raw or "").strip().strip("\"'").strip()
+    value = " ".join(value.split())
+    if not value:
+        raise CooperationError("شناسه خالی است")
+    lowered = value.lower()
+    if "t.me/" in lowered or "telegram.me/" in lowered:
+        rest = re.split(r"t(?:elegram)?\.me/", value, maxsplit=1, flags=re.IGNORECASE)[1]
+        segments = [seg for seg in rest.split("?", 1)[0].split("/") if seg]
+        if not segments:
+            raise CooperationError("لینک ناقص است")
+        head = segments[0]
+        if head.lower() == "joinchat" and len(segments) > 1:
+            return "", f"https://t.me/+{segments[1]}"
+        if head.startswith("+") and len(head) > 1:
+            return "", f"https://t.me/{head}"
+        if head.lower() in {"c", "s"}:
+            raise CooperationError(
+                "این لینک خصوصی است و برای بررسی عضویت کار نمی‌کند؛ «@نام» یا آیدی عددی بفرست"
+            )
+        return f"@{head}", ""
+    if value.startswith("@"):
+        name = value[1:].strip()
+        if not re.fullmatch(r"[A-Za-z0-9_]{3,64}", name):
+            raise CooperationError("نام کاربری معتبر نیست")
+        return f"@{name}", ""
+    if re.fullmatch(r"-?\d{5,}", value):
+        return value, ""
+    raise CooperationError(
+        "فقط @نام، لینک عمومی t.me یا آیدی عددی قابل استفاده است"
+    )
 
 
 class _VerifierProxy:
@@ -1731,6 +1772,95 @@ class CooperationService:
                     }
                 )
             return result
+
+    # ------------------------------------------------------- needs-fix repair
+    def set_pending_fix(self, telegram_user_id: Any, group_id: int) -> None:
+        """Remember which group the owner is about to repair."""
+        uid = str(telegram_user_id or "").strip()
+        if not uid:
+            raise CooperationError("شناسهٔ مدیر خالی است")
+        key = f"{SETTING_PREFIX}fix_pending.{uid}"
+        with self.db.session() as session:
+            row = session.get(Setting, key)
+            payload = json.dumps({"group_id": int(group_id)})
+            if row is None:
+                session.add(Setting(key=key, value_json=payload))
+            else:
+                row.value_json = payload
+                row.updated_at = self._now()
+            session.commit()
+
+    def pending_fix(self, telegram_user_id: Any) -> int | None:
+        uid = str(telegram_user_id or "").strip()
+        if not uid:
+            return None
+        with self.db.session() as session:
+            row = session.get(Setting, f"{SETTING_PREFIX}fix_pending.{uid}")
+            if row is None:
+                return None
+            try:
+                value = json.loads(row.value_json)
+            except (TypeError, ValueError):
+                return None
+            try:
+                return int((value or {}).get("group_id") or 0) or None
+            except (TypeError, ValueError):
+                return None
+
+    def clear_pending_fix(self, telegram_user_id: Any) -> None:
+        uid = str(telegram_user_id or "").strip()
+        if not uid:
+            return
+        with self.db.session() as session:
+            row = session.get(Setting, f"{SETTING_PREFIX}fix_pending.{uid}")
+            if row is not None:
+                session.delete(row)
+                session.commit()
+
+    def fix_identifier(self, group_id: int, value: str, *,
+                       actor: str = "manager") -> dict[str, Any]:
+        """Give a group that no one could check a usable ``@name`` or chat id.
+
+        This is the only way out of the needs-fix queue: a row without a public
+        reference can never be verified, so handing it to a volunteer would
+        waste their time. The group is re-queued for the next scan at once.
+        """
+        external_id, invite_link = parse_group_identifier(value)
+        with self.db.session() as session:
+            group = session.get(CooperationGroup, int(group_id))
+            if group is None or group.deleted_at is not None:
+                raise CooperationError("گروه پیدا نشد")
+            if external_id:
+                group.external_id = external_id
+            if invite_link:
+                group.invite_link = invite_link
+                # The stored value follows the same shape as the importer: an
+                # invite-only group keeps the link in ``external_id`` so the
+                # matrix reads it as ``invite`` (usable to join, not to check)
+                # instead of leaving a stale, unusable id behind.
+                if id_kind_of(group.external_id or "", "") not in (
+                    "username", "chat_id"
+                ):
+                    group.external_id = invite_link
+            kind = id_kind_of(group.external_id or "", group.invite_link or "")
+            group.id_kind = kind
+            group.last_error = ""
+            group.next_check_at = self._now()
+            session.flush()
+            row = self._group_row(group, session)
+            session.commit()
+        assignable = kind in {"username", "chat_id"}
+        self._audit(
+            actor, "coop_group_fixed", "group", group_id,
+            {"external_id": external_id, "has_invite": bool(invite_link),
+             "id_kind": kind},
+        )
+        return {
+            "state": "fixed" if assignable else "needs_public_id",
+            "group": row,
+            "id_kind": kind,
+            "assignable": assignable,
+        }
 
     # ------------------------------------------------------------------ stats
     def stats(self) -> dict[str, Any]:

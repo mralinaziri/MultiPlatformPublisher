@@ -7,6 +7,20 @@ from mpp.database import Delivery
 from tests.conftest import make_delivery
 
 
+def _fake_gate(bot: AdminBot) -> None:
+    """Answer the channel gate without a network call (K-093).
+
+    ``MembershipGate`` asks the Bot API for a non-admin user. A unit test must
+    not depend on that: the stand-in answers "member" immediately, so the same
+    code path runs with no socket.
+    """
+    from mpp.membership import MembershipGate
+
+    bot.membership = MembershipGate(  # type: ignore[assignment]
+        lambda method, payload: {"ok": True, "result": {"status": "member"}}
+    )
+
+
 def _bot(app) -> tuple[AdminBot, list[str]]:
     bot = AdminBot("token", [1], app)
     sent: list[str] = []
@@ -15,6 +29,7 @@ def _bot(app) -> tuple[AdminBot, list[str]]:
         sent.append(text)
 
     bot.send = fake_send  # type: ignore[method-assign]
+    _fake_gate(bot)
     return bot, sent
 
 
@@ -239,6 +254,7 @@ def _public_bot(app=None) -> tuple[AdminBot, list[tuple[str, dict | None]]]:
         sent.append((text, reply_markup))
 
     bot.send = fake_send  # type: ignore[method-assign]
+    _fake_gate(bot)
     return bot, sent
 
 
@@ -627,3 +643,39 @@ def test_non_admin_commands_are_still_rejected(app):
     )
     assert "۲ ربات" in sent[-1][0]
     assert app.state.is_global_stop() is False
+
+
+def test_owner_fixes_a_group_identifier_with_one_plain_message(app):
+    """Needs-fix queue -> one message from the owner -> the group is usable."""
+    from mpp.cooperation.models import CooperationGroup
+
+    with app.db.session() as session:
+        group = CooperationGroup(
+            platform="telegram", external_id="broken-1", title="گروه خراب",
+            invite_link="", enabled=True, status="needs_review",
+            source="panel", id_kind="unknown",
+        )
+        session.add(group)
+        session.commit()
+        group_id = int(group.id)
+
+    app.cooperation.set_pending_fix("1", group_id)
+    bot, sent = _bot(app)
+    asyncio.run(
+        bot.handle_update(
+            {
+                "message": {
+                    "chat": {"id": 1},
+                    "from": {"id": 1},
+                    "text": "@good_group",
+                }
+            }
+        )
+    )
+
+    assert any("قابل بررسی" in text for text in sent)
+    with app.db.session() as session:
+        fixed = session.get(CooperationGroup, group_id)
+    assert fixed.external_id == "@good_group"
+    assert fixed.id_kind == "username"
+    assert app.cooperation.pending_fix("1") is None

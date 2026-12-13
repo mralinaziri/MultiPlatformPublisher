@@ -82,6 +82,31 @@ def _report(service, user_id: str, data: str, reason: str) -> dict[str, Any]:
     return _text(text, markup)
 
 
+def handle_admin_text(service, user_id: str, text: str):
+    """The owner's next plain message after «✏️ اصلاح» is the new identifier.
+
+    Returns ``(text, markup)`` when a repair was in progress, ``None`` when the
+    message belongs to some other owner flow (the caller keeps its own path).
+    """
+    uid = str(user_id or "").strip()
+    if not uid.isdigit():
+        return None
+    try:
+        group_id = service.pending_fix(uid)
+    except Exception:  # noqa: BLE001 - no pending state is the normal case
+        log.debug("cooperation router: pending fix unreadable", exc_info=True)
+        return None
+    if not group_id:
+        return None
+    try:
+        outcome = service.fix_identifier(group_id, text, actor="manager")
+    except ValueError as exc:
+        # The prompt stays open: one bad paste must not lose the group.
+        return f"⛔ {exc}\n\nشناسهٔ درست را بفرست یا «بازگشت» را بزن.", texts.fix_prompt_view(group_id)[1]
+    service.clear_pending_fix(uid)
+    return texts.fix_result_view(outcome)
+
+
 def handle(service, *, user: dict[str, Any], data: str,
            is_admin: bool = False) -> dict[str, Any]:
     """Answer one cooperation callback. Never raises for a user-facing error."""
@@ -98,6 +123,21 @@ def handle(service, *, user: dict[str, Any], data: str,
         return _text(text, markup)
     if data == "co:contact":
         text, markup = texts.contact_view()
+        return _text(text, markup)
+
+    # Needs-fix queue: a group no bot can check until the owner fixes its id.
+    if data == "co:fix" or data.startswith("co:fixone:"):
+        if not is_admin:
+            return _alert("این بخش فقط برای مدیر است.")
+        if data == "co:fix":
+            text, markup = texts.fix_list_view(service.needs_fix(limit=10))
+            return _text(text, markup)
+        try:
+            group_id = _task_id(data)
+        except ValueError:
+            return _alert("شناسهٔ گروه نامعتبر است.")
+        service.set_pending_fix(user_id, group_id)
+        text, markup = texts.fix_prompt_view(group_id)
         return _text(text, markup)
 
     # The owner's review queue. It is not a volunteer screen.
