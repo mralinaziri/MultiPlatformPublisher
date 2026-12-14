@@ -453,4 +453,20 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 | وزن‌ها | هفت وزن `w_*` با نوع `float` در Configuration Center قابل تنظیم‌اند |
 | دستهٔ اسکن | `health_batch_groups` (پیش‌فرض ۱۰)؛ قدیمی‌ترین بررسی اول می‌آید، پس یک پاس ساعت‌ها طول نمی‌کشد |
 | تست | `pytest tests` بدون `--deselect` → **۱۰۶۳ passed، ۱ skipped، ۲۰۶.۰۶s، exit 0**؛ ruff پاک؛ `scan_secrets --worktree` clean |
-| **تأییدنشده** | دیدن UI در مرورگر، هر تماس واقعی Bot API، و اعمال مهاجرت ۳۲–۳۴ روی دیتابیس واقعی (T-111) |
+| **تأییدنشده** | دیدن UI در مرورگر، هر تماس واقعی Bot API |
+
+---
+
+## ۲۳. فاز ۶ تا ۸ و مهاجرت دیتابیس واقعی (۲۰۲۶-۱۲-۱۴)
+
+| پرسش | پاسخ واقعی امروز |
+|---|---|
+| برنچ | `feat/mpp-phase6-8-integration` در worktree `E:\Work\tg-phase6-8-2026-12-14` (پایه `abd277b`) |
+| مرز فاز ۶ | `mpp/cooperation/boundary.py` + گارد در `mpp/customers/service.py`؛ روی کپی واقعی: ۱۴۲ مقصد، ۱۳۹ گروه همکاری، ۱۳۹ ردیف استخر قدیمی، ۰ مقصد متعلق به مشتری، ۰ تخلف |
+| اتصال | `mpp/cooperation/integration.py` (خواندنی) + ویو `integration` و کارت پنل؛ `helpers`/`helper_tasks` فقط خوانده می‌شوند |
+| دیتابیس واقعی | **schema 34**؛ ۷۲ جدول؛ ۳۸٫۴۰۶ ردیف؛ `coop_groups`=۱۳۹، `destinations`=۱۴۲، `customers`=۳، `deliveries`=۷۴۰۳ |
+| بکاپ پیش از مهاجرت | `%LOCALAPPDATA%\MultiPlatformPublisher\data\backups\mpp-pre-migration-20261214-195012.db` |
+| تست | `pytest tests` بدون `--deselect` → **۱۰۶۳ passed، ۱ skipped، ۲۵۴.۱۳s، exit 0**؛ ruff exit 0؛ `scan_secrets --worktree` clean |
+| رگرسیون فورواردر | روی کپی واقعی با آداپتور جعلی: `forwarded: 1`، `sent: 0`، `published` |
+| **تأییدنشده** | دیدن پنل در مرورگر (T-113)؛ هر تماس واقعی Bot API (T-106)؛ روشن‌کردن `auto_reassign` و اسکن دوره‌ای |
+
