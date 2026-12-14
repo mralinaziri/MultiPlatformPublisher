@@ -470,3 +470,21 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 | رگرسیون فورواردر | روی کپی واقعی با آداپتور جعلی: `forwarded: 1`، `sent: 0`، `published` |
 | **تأییدنشده** | دیدن پنل در مرورگر (T-113)؛ هر تماس واقعی Bot API (T-106)؛ روشن‌کردن `auto_reassign` و اسکن دوره‌ای |
 
+
+---
+
+## ۲۴. فاز ۸ — ممیانی نهایی و بستهٔ تحویل (۲۰۲۶-۱۲-۱۴)
+
+| پرسش | پاسخ واقعی امروز |
+|---|---|
+| برنچ و کامیت | `feat/mpp-phase6-8-integration` در worktree `E:\Work\tg-phase6-8-2026-12-14`؛ پایه `2a16bb6` |
+| گزارش فاز ۸ | `docs/reports/mpp-phase8-2026-12-13.md` — جدول ۱۷ بند: **۱۲ PASS، ۰ FAIL، ۵ BLOCKED** |
+| اسکریپت snapshot | `scripts/phase8/delivery_snapshot.py` (فقط‌خواندنی، `mode=ro`، بدون شبکه) |
+| تست کامل برنچ | `pytest tests -o addopts="" -q -p no:cacheprovider` → **۱۰۶۳ passed، ۱ skipped، ۸۰۷٫۲۸s، exit 0** |
+| تست هدفمند همکاری/عضویت | ۹ فایل، **۱۴۳ تست**، exit 0 |
+| Lint و کامپایل | `ruff check .` exit 0 · `compileall mpp tests scripts` exit 0 |
+| اسکن Secret | `--worktree` و `--staged` → clean، exit 0 |
+| Snapshot روی کپی `mpp.db` | schema هدف ۳۴ / اعمال ۳۱ · ۳ ربات · ۴ اکانت · ۱۵۷ مقصد (۱۵۶ فعال) · ۱۵۴ گروه همکاری · ۰ بررسی عضویت |
+| جداسازی | `separation_report`: ۰ تخلف، `clean: true`؛ ۱۵۴ ردیف `helper_pool`، ۰ مقصد مشتری |
+| **تأییدنشده** | اسکن واقعی Bot API (T-106/T-108)، دیدن پنل (T-109)، فوروارد واقعی (T-114)، اجرا روی دیتابیس واقعی (T-113) |
+| نکته | روی کپی مخزن هیچ گروه همکاری `invite_link` ندارد (`coop_in_domain=0`) — همان K-097 |
