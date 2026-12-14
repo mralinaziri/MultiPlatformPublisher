@@ -31,7 +31,7 @@ from sqlalchemy.exc import IntegrityError
 from ..database.clock import utcnow
 from . import audit as coop_audit
 from . import scope as coop_scope
-from .distribution import HelperSlot, helper_allowed
+from .distribution import DEFAULT_WEIGHTS, HelperSlot, helper_allowed
 from .models import (
     OPEN_TASK_STATUSES,
     CooperationGroup,
@@ -50,12 +50,21 @@ SWITCHES: tuple[tuple[str, str, str], ...] = (
     ("notify_admin", "bool", "اعلان به مدیر"),
     ("health_interval_minutes", "int", "فاصلهٔ بررسی سلامت (دقیقه)"),
     ("check_interval_hours", "int", "فاصلهٔ بررسی هر گروه (ساعت)"),
+    ("health_batch_groups", "int", "تعداد گروه در هر پاس بررسی سلامت"),
     ("scan_budget_per_minute", "int", "سقف فراخوانی Bot API در دقیقه"),
     ("bots_per_task", "int", "تعداد ربات در هر مأموریت"),
     ("task_timeout_minutes", "int", "مهلت مأموریت (دقیقه)"),
     ("max_open_tasks_per_helper", "int", "سقف مأموریت باز هر همکار"),
     ("max_daily_tasks", "int", "سقف مأموریت روزانه هر همکار"),
     ("retry_wait_max_seconds", "int", "بیشترین صبر در Flood Wait (ثانیه)"),
+    # Priority weights: the owner tunes the score, no code change needed.
+    ("w_missing_bots", "float", "وزن ربات‌های غایب"),
+    ("w_priority", "float", "وزن اولویت گروه"),
+    ("w_difficulty", "float", "وزن سختی گروه"),
+    ("w_staleness", "float", "وزن کهنگی بررسی"),
+    ("w_wait", "float", "وزن انتظار در صف"),
+    ("w_reports", "float", "وزن گزارش‌های باز (معمولاً منفی)"),
+    ("w_helper_history", "float", "وزن سابقهٔ همکار"),
 )
 
 
@@ -80,9 +89,14 @@ class SmartQueue:
     def configuration(self) -> dict[str, Any]:
         rows: list[dict[str, Any]] = []
         for key, kind, label in SWITCHES:
-            value = self.service.setting(key, None)
+            value = self.service.setting(key, DEFAULT_WEIGHTS.get(key))
             if kind == "bool":
                 value = bool(value)
+            elif kind == "float":
+                try:
+                    value = float(value)
+                except (TypeError, ValueError):
+                    value = float(DEFAULT_WEIGHTS.get(key, 0.0))
             else:
                 try:
                     value = int(value)
@@ -103,6 +117,14 @@ class SmartQueue:
         kind = next(item[1] for item in SWITCHES if item[0] == key)
         if kind == "bool":
             parsed: Any = bool(value)
+        elif kind == "float":
+            # A weight may be negative; ``w_reports`` is -25 by default.
+            try:
+                parsed = float(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("مقدار عددی لازم است") from exc
+            if parsed != parsed or abs(parsed) > 1000:  # NaN or absurd weight
+                raise ValueError("وزن باید عددی متعارف باشد")
         else:
             try:
                 parsed = int(value)

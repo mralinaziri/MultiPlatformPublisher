@@ -23,7 +23,7 @@ import json
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import func, text
 
 from .cooperation import audit as coop_audit
 from .cooperation import scope as coop_scope
@@ -931,10 +931,68 @@ class MembershipCommandCenter:
         return engine.classify()
 
     # -------------------------------------------------------------- payload
+    # ------------------------------------------------------------ schema state
+    def schema_state(self) -> dict[str, Any]:
+        """What the live database can answer, so no zero is invented.
+
+        A database still at schema 31 has no ``bot_group_memberships`` and no
+        ``coop_reports``. Every counter of this center would then read zero,
+        which looks like "nothing is wrong". The panel says the data does not
+        exist yet instead (the owner asked for exactly this).
+        """
+        version = 0
+        tables: set[str] = set()
+        try:
+            with self.app.db.engine.connect() as conn:
+                row = conn.execute(
+                    text("SELECT MAX(version) FROM schema_migrations")
+                ).fetchone()
+                version = int((row[0] if row else 0) or 0)
+                tables = {
+                    str(name)
+                    for (name,) in conn.execute(
+                        text("SELECT name FROM sqlite_master WHERE type = 'table'")
+                    ).fetchall()
+                }
+        except Exception:  # noqa: BLE001 - an unreadable schema is "not ready"
+            return {
+                "ready": False,
+                "version": version,
+                "missing": ["schema_migrations"],
+                "message": "دادهٔ این بخش موجود نیست (دیتابیس خوانده نشد)",
+            }
+        required = (
+            "coop_groups",
+            "coop_bots",
+            "coop_tasks",
+            "coop_helpers",
+            "bot_group_memberships",
+            "membership_checks",
+            "coop_reports",
+        )
+        missing = [name for name in required if name not in tables]
+        ready = not missing
+        return {
+            "ready": ready,
+            "version": version,
+            "missing": missing,
+            "message": "" if ready else f"دادهٔ این بخش موجود نیست (schema {version or 31})",
+        }
+
     def payload(self, query: dict[str, list[str]]) -> dict[str, Any]:
         view = _first(query, "view", "summary") or "summary"
         if view not in VIEWS:
             raise ValueError(f"نمای نامعتبر: {view}")
+        state = self.schema_state()
+        if not state["ready"]:
+            # No table, no number: the panel shows the reason, not a fake zero.
+            return {
+                "view": view,
+                "available": False,
+                "schema": state["version"],
+                "missing": state["missing"],
+                "message": state["message"],
+            }
         if view == "summary":
             return {"view": view, "summary": self.summary()}
         if view == "bots":
@@ -1064,6 +1122,16 @@ class MembershipCommandCenter:
                 note=str(data.get("note") or ""),
                 actor=actor,
             )
+        if name == "group-add":
+            # New group path: parse the pasted lines, store rows, no Telegram call.
+            text = str(data.get("text") or "")
+            if not text.strip():
+                raise ValueError("متنی برای افزودن فرستاده نشد")
+            importer = getattr(self.app, "import_cooperation_groups", None)
+            if importer is None:
+                raise ValueError("مسیر افزودن گروه در این نسخه نیست")
+            result = importer(text, actor=actor)
+            return {"action": name, "ran": True, **result}
         # ------------------------------------------------ phase 5 actions
         if name == "health-scan":
             from .cooperation.watch import MembershipHealthChecker
@@ -1242,8 +1310,48 @@ def membership_payload(app, query: dict[str, list[str]]) -> dict[str, Any]:
     return MembershipCommandCenter(app).payload(query)
 
 
+def _audit_dashboard_action(
+    app, name: str, actor: str, *, ran: bool, detail: dict[str, Any]
+) -> None:
+    """Every dashboard button leaves one row behind, taken or refused."""
+    try:
+        coop_audit.record(
+            app.db,
+            actor=actor,
+            action=f"dashboard:{name}",
+            entity_type="console",
+            detail={"ran": ran, **detail},
+        )
+    except Exception:  # noqa: BLE001 - history must never break the action
+        pass
+
+
 def membership_action(
     app, action: str, data: dict[str, Any], *, actor: str = "manager"
 ) -> dict[str, Any]:
+    """Run one dashboard action and keep a trace of it.
+
+    The panel has no button without a backend, and no backend call without a
+    record: the audit row says which action ran, on which row, and why it was
+    refused when the owner had not allowed a Telegram call.
+    """
     name = action.removeprefix("membership-")
-    return MembershipCommandCenter(app).action(name, data, actor=actor)
+    center = MembershipCommandCenter(app)
+    try:
+        result = center.action(name, data, actor=actor)
+    except Exception as exc:  # noqa: BLE001 - recorded, then raised as before
+        _audit_dashboard_action(
+            app, name, actor, ran=False, detail={"error": type(exc).__name__}
+        )
+        raise
+    if isinstance(result, dict):
+        ran = bool(result.get("ran", True)) and not result.get("reason")
+        detail = {
+            key: result.get(key)
+            for key in ("group_id", "task_id", "bot_id", "report_id", "reason")
+            if result.get(key) is not None
+        }
+    else:
+        ran, detail = True, {}
+    _audit_dashboard_action(app, name, actor, ran=ran, detail=detail)
+    return result

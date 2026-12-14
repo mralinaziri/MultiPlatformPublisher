@@ -960,6 +960,7 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
           </div>
           <button class="btn" data-mcc="reload" data-view="summary">تازه‌سازی</button>
         </div>
+        <p class="note" id="mccNotice" style="display:none;color:#ffb3b3;margin:0 0 10px"></p>
         <div class="grid kpis" id="mccKpis"></div>
         <div class="panel">
           <div class="head"><b>راهنمای شمارنده‌ها</b></div>
@@ -1010,6 +1011,14 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
           </div>
           <div class="table-wrap">
             <table><thead><tr><th>گروه</th><th>وضعیت</th><th>دسترسی</th><th>ربات‌ها</th><th>ناقص</th><th>گزارش</th><th>همکار</th><th>اقدام</th></tr></thead><tbody id="mccGroupBody"></tbody></table>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="head"><b>گروه تازه</b></div>
+          <div class="body">
+            <p class="note">هر خط یک گروه: <span class="mono">نام | شناسه یا @username | لینک دعوت</span>. هیچ تماس تلگرامی زده نمی‌شود؛ فقط ردیف در جدول همکاری ذخیره می‌شود.</p>
+            <textarea id="mccGroupImport" rows="4" placeholder="گروه نمونه | -1001234567890 | https://t.me/+abcd" style="width:100%"></textarea>
+            <div class="toolbar"><button class="btn" data-mcc="group-add">افزودن گروه‌ها</button><span class="note" id="mccGroupAddMsg"></span></div>
           </div>
         </div>
       </section>
@@ -2035,6 +2044,17 @@ async function loadMcc(pane){
   try{ data=await api('/api/membership?'+mccQuery(view)); }
   catch(err){ toast('دریافت دادهٔ عضویت ناموفق: '+(err&&err.message?err.message:err),'bad'); return; }
   S.mcc=data;
+  const notice=document.getElementById('mccNotice');
+  if(data && data.available===false){
+    // The schema has no matrix yet: say so, never draw a fake zero.
+    if(notice){
+      notice.style.display='block';
+      notice.textContent=(data.message||'دادهٔ این بخش موجود نیست')+' — جدول‌های تازه‌ی این بخش ساخته نشده‌اند.';
+    }
+    toast(data.message||'دادهٔ این بخش موجود نیست','warn');
+    return;
+  }
+  if(notice){ notice.style.display='none'; notice.textContent=''; }
   if(view==='summary') renderMccSummary(data);
   if(view==='bots') renderMccBots(data);
   if(view==='groups') renderMccGroups(data);
@@ -2368,6 +2388,18 @@ async function mccAct(action,btn){
       if(r.state==='stopped'){toast('توقف فوری روشن است','warn');return;}
       toast('تخصیص خودکار: '+num(r.assigned)+' مأموریت'+(dry?' (آزمایشی)':''),'ok');
       await loadMcc('mcc-control');return;
+    }
+    if(action==='group-add'){
+      const box=document.getElementById('mccGroupImport');
+      const text=box?box.value:'';
+      if(!text.trim()){toast('هر خط یک گروه بنویس','warn');return;}
+      const r=await post('/api/console/membership-group-add',{text:text});
+      const imported=(r.imported||[]).length, skipped=(r.duplicates||[]).length;
+      const msg=document.getElementById('mccGroupAddMsg');
+      if(msg) msg.textContent='افزوده: '+num(imported)+' · تکراری: '+num(skipped);
+      if(box) box.value='';
+      toast('گروه تازه: '+num(imported)+(skipped?' ('+num(skipped)+' تکراری)':''),'ok');
+      await loadMcc('mcc-groups');return;
     }
     if(action==='switch'){
       let value=null;

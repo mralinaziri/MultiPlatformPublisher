@@ -74,6 +74,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "auto_reassign": False,
     # How often the health checker runs from the maintenance loop.
     "health_interval_minutes": 60,
+    # One small batch per pass; the oldest check runs first.
+    "health_batch_groups": 10,
     # The longest wait a Flood-Wait answer may impose on one cycle.
     "retry_wait_max_seconds": 300,
     # Priority weights (phase 1 table). Tunable without a code change.

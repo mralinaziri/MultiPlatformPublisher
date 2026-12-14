@@ -400,3 +400,77 @@ def test_api_reads_need_the_session_token_and_return_real_numbers(app):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_a_schema_31_database_says_the_data_is_missing_instead_of_zero(app):
+    """No table, no number: the owner asked for an explicit message, not zeros."""
+    from sqlalchemy import text
+
+    with app.db.engine.begin() as conn:
+        for table in (
+            "bot_group_memberships",
+            "membership_checks",
+            "membership_events",
+            "coop_reports",
+            "coop_notifications",
+        ):
+            conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
+        conn.execute(text("DELETE FROM schema_migrations WHERE version > 31"))
+
+    payload = MembershipCommandCenter(app).payload({"view": ["summary"]})
+
+    assert payload["available"] is False
+    assert payload["schema"] == 31
+    assert "schema 31" in payload["message"]
+    assert "summary" not in payload
+    assert payload["missing"]
+
+    bots = membership_payload(app, {"view": ["bots"]})
+    assert bots["available"] is False
+    assert "rows" not in bots
+
+
+def test_every_dashboard_action_leaves_an_audit_row(app):
+    """A button with no trace is not allowed: taken or refused, it is recorded."""
+    from mpp.cooperation import audit as coop_audit
+
+    app.import_cooperation_groups("گروه تست | -1007777777777 | https://t.me/+audit")
+    group_id = _group_ids(app)[0]
+
+    result = membership_action(
+        app, "membership-group-toggle",
+        {"group_id": group_id, "enabled": False}, actor="owner",
+    )
+    assert result is True  # set_group_enabled answers True when the row changed
+
+    refused = membership_action(
+        app, "membership-bot-check", {"bot_id": 1}, actor="owner",
+    )
+    assert refused["ran"] is False
+
+    actions = [row["action"] for row in coop_audit.rows(app.db, limit=20)]
+    assert "dashboard:group-toggle" in actions
+    assert "dashboard:bot-check" in actions
+
+
+def test_group_add_path_stores_rows_and_refuses_duplicates(app):
+    """A new group arrives from the panel: parsed, stored, never called out."""
+    first = membership_action(
+        app, "membership-group-add",
+        {"text": "گروه تازه | -1005555555555 | https://t.me/+newlink"},
+        actor="owner",
+    )
+    assert first["ran"] is True
+    assert len(first["imported"]) == 1
+    titles = [
+        row["title"] for row in membership_payload(app, {"view": ["groups"]})["rows"]
+    ]
+    assert "گروه تازه" in titles
+
+    again = membership_action(
+        app, "membership-group-add",
+        {"text": "گروه تازه | -1005555555555 | https://t.me/+newlink"},
+        actor="owner",
+    )
+    assert again["imported"] == []
+    assert again["duplicates"]

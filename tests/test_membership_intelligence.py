@@ -462,7 +462,29 @@ def test_configuration_center_round_trip(app):
             queue.set_switch("bots_per_task", "abc")
     finally:
         app.cooperation.set_setting("auto_reassign", False, actor="test")
-        app.cooperation.set_setting("emergency_stop", False, actor="test")
+        app.cooperation.set_setting("w_priority", 20.0, actor="test")
+
+
+def test_priority_weights_are_tunable_from_the_configuration_center(app):
+    """The owner changes the score weights; no code change and a real stored value."""
+    queue = SmartQueue(app.cooperation, app.db)
+    kinds = {row["key"]: row["kind"] for row in queue.configuration()["switches"]}
+    assert kinds["w_priority"] == "float"
+    assert kinds["w_reports"] == "float"
+
+    assert queue.set_switch("w_priority", 45.5, actor="owner")["value"] == 45.5
+    rows = {row["key"]: row["value"] for row in queue.configuration()["switches"]}
+    assert rows["w_priority"] == 45.5
+
+    # A negative weight is legal (``w_reports``), an absurd one is not.
+    assert queue.set_switch("w_reports", -40, actor="owner")["value"] == -40.0
+    with pytest.raises(ValueError):
+        queue.set_switch("w_priority", 10**6, actor="owner")
+    with pytest.raises(ValueError):
+        queue.set_switch("w_priority", "heavy", actor="owner")
+
+    app.cooperation.set_setting("w_priority", 20.0, actor="test")
+    app.cooperation.set_setting("w_reports", -25.0, actor="test")
 
 
 # ------------------------------------------------------------------- reputation
@@ -581,3 +603,21 @@ def test_panel_scope_filter_limits_groups_and_matrix(coop):
     assert len(all_rows["rows"]) == 2
     matrix = membership_payload(app, {"view": ["matrix"], "scope": ["invite"]})
     assert len(matrix["rows"]) == 1
+
+
+def test_health_pass_checks_one_small_batch_oldest_first(coop):
+    """A pass never walks the whole domain at once; the batch is bounded."""
+    app = coop
+    bot = _bot(app)
+    for index in range(3):
+        _group(app, f"گروه {index}", f"-100910{index}", f"+batch{index}")
+    app.cooperation.set_setting("health_batch_groups", 2, actor="test")
+    app.cooperation.matrix.verifier = ScriptedVerifier()
+
+    checker = MembershipHealthChecker(app.cooperation, app.cooperation.matrix)
+    summary = checker.run(max_retry_wait=10)
+
+    assert summary["groups"] == 2
+    assert summary["checked_groups"] == 2
+    assert len(app.cooperation.matrix.verifier.calls) == 2
+    assert bot  # the bot took part in the pass

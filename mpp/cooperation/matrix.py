@@ -334,8 +334,6 @@ class MembershipMatrix:
                 "reason": reason,
             }
 
-    def scan_group(self, group_id: int, *, source: str = "scheduler") -> dict[str, Any]:
-        """Check every active bot in one group and record the answers."""
     def scan_group(
         self,
         group_id: int,

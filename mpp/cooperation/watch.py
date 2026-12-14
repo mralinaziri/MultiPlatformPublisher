@@ -145,17 +145,38 @@ class MembershipHealthChecker:
         source: str = "health",
         dry_run: bool = False,
         max_retry_wait: int = 300,
+        limit: int | None = None,
     ) -> dict[str, Any]:
-        """One pass over the domain. ``dry_run`` reports the plan only."""
+        """One small pass over the domain. ``dry_run`` reports the plan only.
+
+        ``limit`` caps the batch: the groups checked longest ago go first, so
+        every group comes round in a few passes instead of one pass that would
+        hold the cycle for hours.
+        """
         service = self.service
         started = self._now()
         with service.db.session() as session:
             narrowed = coop_scope.invite_only(service)
-            ids = (
-                [int(value) for value in groups]
-                if groups is not None
-                else coop_scope.scoped_group_ids(session, narrowed)
-            )
+            if groups is not None:
+                ids = [int(value) for value in groups]
+            else:
+                size = limit
+                if size is None:
+                    try:
+                        size = int(service.setting("health_batch_groups", 10) or 10)
+                    except (TypeError, ValueError):
+                        size = 10
+                query = (
+                    session.query(CooperationGroup.id)
+                    .filter(*coop_scope.scope_condition(narrowed))
+                    .order_by(
+                        CooperationGroup.last_checked_at.asc().nullsfirst(),
+                        CooperationGroup.id,
+                    )
+                )
+                if size > 0:
+                    query = query.limit(size)
+                ids = [int(row[0]) for row in query.all()]
             bots = self._bots(session, bot_scope)
         budget = int(
             budget_per_minute
@@ -169,6 +190,7 @@ class MembershipHealthChecker:
             "scope_invite_only": narrowed,
             "dry_run": bool(dry_run),
             "groups": len(ids),
+            "batch_limit": limit,
             "bots": len(bots),
             "planned_checks": len(ids) * len(bots),
             "budget_per_minute": budget,
