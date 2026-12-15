@@ -23,19 +23,25 @@ WELCOME_TEXT = (
 
 GUIDE_TEXT = (
     "📘 راهنمای همکاری\n\n"
-    "۱) لینک گروهی که می‌گیری را باز کن. اگر لینک دعوت نداشت، همان شناسهٔ گروه را "
-    "در تلگرام جست‌وجو کن (معمولاً از قبل عضو آن هستی).\n"
-    "۲) اگر عضو نبودی، از لینک/شناسه عضو شو. برای عضو کردن بقیه و ساختن لینک دعوت "
-    "باید ادمین گروه باشی.\n"
-    "۳) ربات‌هایی که نامشان در وظیفه آمده را با نام کاربری (@...) جست‌وجو و به گروه "
-    "اضافه کن. اگر گروه لینک دعوت اختصاصی دارد، ربات را با همان لینک اضافه کن.\n"
-    "۴) برای اینکه مجموعه بتواند در گروه پست بگذارد، بهتر است همان ربات را ادمین کنی؛ "
-    "حداقلِ لازم برای تأیید، حضور ربات در گروه است.\n"
-    "۵) دکمهٔ «انجام شد» را بزن. سیستم با Bot API بررسی می‌کند که هر دو ربات واقعاً "
-    "در گروه هستند؛ اگر یکی نبود، وظیفه باز می‌ماند و می‌توانی دوباره تلاش کنی.\n\n"
-    "چرا خودکار نیست؟ چون تلگرام اجازه نمی‌دهد رباتی ربات دیگر را اضافه کند و "
-    "عضویت هم فقط با حساب انسانی و دسترسی ادمین ممکن است."
+    "۱) لینک گروهی که می‌گیری را باز کن و عضو آن شو.\n"
+    "۲) ربات‌های ما را از روی نام کاربری‌شان (@...) پیدا کن و به گروه اضافه کن. "
+    "فقط عضو کردن کافی است؛ ادمین کردن لازم نیست.\n"
+    "۳) دکمهٔ «ربات‌ها را اضافه کردم، چک کن» را بزن. سیستم با Bot API بررسی می‌کند "
+    "که ربات‌ها واقعاً در گروه هستند. اگر یکی نبود، همان لینک دوباره نشان داده "
+    "می‌شود و می‌نویسد کدام ربات مانده است.\n"
+    "۴) اگر گروه را نمی‌توانی اضافه کنی، «گروه بعدی» را بزن تا گروه دیگری بگیری.\n"
+    "اگر گروه اصلاً ربات را قبول نمی‌کند، «این گروه ربات را قبول نمی‌کند» را بزن تا "
+    "گروه برای همیشه از فهرست خارج شود.\n"
+    "۵) هر وقت خواستی کار را تمام کنی، «تمام شد» را بزن.\n\n"
+    "چرا خودکار نیست؟ چون تلگرام اجازه نمی‌دهد رباتی ربات دیگر را اضافه کند؛ "
+    "اضافه کردن فقط با حساب انسانی و دسترسی ادمین گروه ممکن است."
 )
+
+# One group per message, and the same two bots in every group.
+FINISH_LABEL = "🏁 تمام شد"
+CHECK_LABEL = "✅ ربات‌ها را اضافه کردم، چک کن"
+NEXT_LABEL = "⏭ گروه بعدی"
+REJECT_LABEL = "🚫 این گروه ربات را قبول نمی‌کند"
 
 CONTACT_TEXT = (
     "✉️ ارتباط با مدیریت\n\n"
@@ -50,15 +56,46 @@ def _labelled(task: dict[str, Any]) -> str:
 
 
 def group_link_line(task: dict[str, Any]) -> str:
+    """One public link per group; a numeric-only group has no link to hand out.
+
+    ``invite_link`` holds ``https://t.me/<username>`` for the cooperation
+    campaign. A group without a public username never gets its numeric id
+    printed as a "link": the volunteer is told to ask the group admin instead.
+    """
     link = str(task.get("invite_link") or "").strip()
-    if link:
+    if link.startswith("https://t.me/"):
         return f"🔗 لینک گروه: {link}"
     external_id = str(task.get("external_id") or "").strip()
     if external_id.startswith("@"):
         return f"🔗 لینک گروه: https://t.me/{external_id[1:]}"
-    if external_id:
-        return f"🔗 شناسهٔ گروه: {external_id} (لینک دعوت ثبت نشده؛ در تلگرام جست‌وجو کن)"
-    return "🔗 لینک گروه ثبت نشده است"
+    if link:
+        return f"🔗 لینک گروه: {link}"
+    return (
+        "🔗 این گروه لینک عمومی ندارد. از ادمین گروه بخواه ربات‌ها را خودش "
+        "اضافه کند، یا «گروه بعدی» را بزن."
+    )
+
+
+def bot_line(bot: dict[str, Any]) -> str:
+    """Display name and @username of one bot, exactly as getMe returned them."""
+    name = str(bot.get("title") or "").strip()
+    username = str(bot.get("username") or "").strip().lstrip("@")
+    if name and username:
+        return f"{name} — @{username}"
+    if username:
+        return f"@{username}"
+    if name:
+        return name
+    return f"ربات #{bot.get('id')}"
+
+
+def bots_block(bots: list[dict[str, Any]]) -> list[str]:
+    if not bots:
+        return ["🤖 ربات‌های ما هنوز ثبت نشده‌اند؛ به مدیر اطلاع بده."]
+    lines = ["🤖 ربات‌های ما:"]
+    for bot in bots:
+        lines.append(f"   • {bot_line(bot)}")
+    return lines
 
 
 def welcome_view() -> tuple[str, dict[str, Any]]:
@@ -78,8 +115,10 @@ def welcome_view() -> tuple[str, dict[str, Any]]:
     return WELCOME_TEXT, keyboard
 
 
-def guide_view() -> tuple[str, dict[str, Any]]:
-    return GUIDE_TEXT, {
+def guide_view(bots: list[dict[str, Any]] | None = None) -> tuple[str, dict[str, Any]]:
+    lines = [GUIDE_TEXT, ""]
+    lines += bots_block(list(bots or []))
+    return "\n".join(lines), {
         "inline_keyboard": [
             [{"text": "🚀 شروع همکاری", "callback_data": "co:start"}],
             [{"text": "📋 وظایف من", "callback_data": "co:tasks"}],
@@ -145,10 +184,12 @@ def task_keyboard(task: dict[str, Any]) -> dict[str, Any]:
     task_id = int(task.get("id") or 0)
     return {
         "inline_keyboard": [
+            [{"text": CHECK_LABEL, "callback_data": f"co:ok:{task_id}"}],
             [
-                {"text": "✅ انجام شد", "callback_data": f"co:ok:{task_id}"},
-                {"text": "⏭ وظیفهٔ بعدی", "callback_data": "co:next"},
+                {"text": FINISH_LABEL, "callback_data": "co:finish"},
+                {"text": NEXT_LABEL, "callback_data": "co:next"},
             ],
+            [{"text": REJECT_LABEL, "callback_data": f"co:reject:{task_id}"}],
             [
                 {"text": "📘 راهنما", "callback_data": "co:guide"},
                 {"text": "📋 وظایف من", "callback_data": "co:tasks"},
@@ -158,8 +199,8 @@ def task_keyboard(task: dict[str, Any]) -> dict[str, Any]:
 
 
 def task_view(task: dict[str, Any], *, helper_label: str = "") -> tuple[str, dict[str, Any]]:
-    """One group, the link, and the exact bots the volunteer must add."""
-    bots = task.get("bots") or []
+    """One group, its public link, and the exact bots to add (never two links)."""
+    bots = list(task.get("bots") or [])
     lines = ["🤝 وظیفهٔ همکاری", ""]
     if helper_label:
         lines.append(f"همکار: {helper_label}")
@@ -167,16 +208,12 @@ def task_view(task: dict[str, Any], *, helper_label: str = "") -> tuple[str, dic
     lines.append(group_link_line(task))
     lines.append("")
     if bots:
-        lines.append(f"🤖 این {len(bots)} ربات را به گروه اضافه کن:")
-        for bot in bots:
-            username = str(bot.get("username") or "").strip()
-            lines.append(f"   • @{username}" if username else f"   • ربات #{bot.get('id')}")
+        lines += bots_block(bots)
         lines.append("")
-        lines.append(
-            "بعد از اضافه‌کردن همهٔ ربات‌ها، «انجام شد» را بزن تا سیستم بررسی کند."
-        )
+        lines.append("این ربات‌ها را به گروه اضافه کن. فقط عضو کافی است، ادمین لازم نیست.")
+        lines.append(f"بعد دکمهٔ «{CHECK_LABEL}» را بزن.")
     else:
-        lines.append("ریباتی برای اضافه‌کردن در این گروه نمانده است.")
+        lines.append("رباتی برای اضافه‌کردن در این گروه نمانده است.")
     deadline = task.get("deadline_at")
     if deadline:
         lines.append("")
@@ -186,7 +223,8 @@ def task_view(task: dict[str, Any], *, helper_label: str = "") -> tuple[str, dic
 
 def _status_line(item: dict[str, Any]) -> str:
     username = str(item.get("username") or "").strip()
-    name = f"@{username}" if username else "ربات"
+    label = bot_line(item) if (item.get("title") or username) else "ربات"
+    name = f"@{username}" if username and not item.get("title") else label
     status = str(item.get("status") or "")
     error = str(item.get("error") or "").strip()
     if status == "verified":
@@ -197,12 +235,12 @@ def _status_line(item: dict[str, Any]) -> str:
 
 
 def result_view(outcome: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
-    """Answer to «انجام شد»: verified + next task, or what is still missing."""
+    """Answer to «چک کن»: verified + next task, or the same link and what is left."""
     task = outcome.get("task") or {}
     title = _labelled(task) or "این گروه"
     next_task = outcome.get("next_task")
     if outcome.get("state") == "verified":
-        lines = [f"✅ تأیید شد؛ ربات‌های وظیفه در «{title}» حضور دارند.", ""]
+        lines = [f"✅ تأیید شد؛ ربات‌های ما داخل «{title}» هستند.", ""]
         if outcome.get("group_completed"):
             lines.append("🎉 این گروه کامل شد: همهٔ ربات‌های فعال مجموعه در آن هستند.")
             lines.append("")
@@ -221,29 +259,85 @@ def result_view(outcome: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
             {"inline_keyboard": [[{"text": "📋 وظایف من", "callback_data": "co:tasks"}]]},
         )
     pending = outcome.get("pending") or []
-    lines = [f"⚠️ هنوز تأیید نشد: «{title}»", ""]
+    lines = [f"⚠️ هنوز تأیید نشد: «{title}»", "", group_link_line(task), ""]
     for item in pending:
         lines.append(_status_line(item))
+    present = [
+        str(bot.get("username") or "").strip() for bot in (task.get("bots") or [])
+    ]
+    missing = [
+        str(item.get("username") or "").strip() for item in pending
+        if str(item.get("status") or "") == "missing"
+    ]
+    if missing and len(present) > len(missing):
+        done = [name for name in present if name and name not in missing]
+        if done:
+            lines.insert(
+                3,
+                "فقط بخشی از ربات‌ها اضافه شده: " + "، ".join(f"@{name}" for name in done),
+            )
     if not outcome.get("checked"):
         lines.append("")
         lines.append(
             "بررسی خودکار الان ممکن نشد؛ وظیفه برای بررسی مدیر ثبت شد. "
-            "می‌توانی دوباره «انجام شد» را بزنی."
+            "می‌توانی دوباره «چک کن» را بزنی."
         )
     else:
         lines.append("")
-        lines.append("ربات‌های علامت‌خورده را اضافه/ادمین کن و دوباره «انجام شد» را بزن.")
+        lines.append("ربات‌های ❌ را اضافه کن و دوباره «چک کن» را بزن.")
     task_id = int(task.get("id") or 0)
     keyboard = {
         "inline_keyboard": [
+            [{"text": "🔎 چک کن دوباره", "callback_data": f"co:ok:{task_id}"}],
             [
-                {"text": "🔎 بررسی دوباره", "callback_data": f"co:ok:{task_id}"},
-                {"text": "⏭ وظیفهٔ بعدی", "callback_data": "co:next"},
+                {"text": FINISH_LABEL, "callback_data": "co:finish"},
+                {"text": NEXT_LABEL, "callback_data": "co:next"},
             ],
+            [{"text": REJECT_LABEL, "callback_data": f"co:reject:{task_id}"}],
             [{"text": "📘 راهنما", "callback_data": "co:guide"}],
         ]
     }
     return "\n".join(lines), keyboard
+
+
+def rejected_view(outcome: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The volunteer said the group refuses the bot: it leaves every queue."""
+    title = str(outcome.get("rejected") or "این گروه")
+    lines = [
+        f"🚫 «{title}» از فهرست خارج شد و دیگر به کسی داده نمی‌شود.",
+        "",
+    ]
+    next_task = outcome.get("task")
+    if next_task:
+        text, markup = task_view(next_task)
+        lines.append("وظیفهٔ بعدی:")
+        lines.append("")
+        lines.append(text)
+        return "\n".join(lines), markup
+    text, markup = no_task_view()
+    lines.append(text)
+    return "\n".join(lines), markup
+
+
+def finished_view(done: int = 0, released: int = 0) -> tuple[str, dict[str, Any]]:
+    """The volunteer pressed «تمام شد»: the flow is closed, links stop coming."""
+    lines = [
+        "🏁 جریان همکاری بسته شد. دیگر لینکی فرستاده نمی‌شود.",
+        "",
+        f"✅ گروه‌هایی که تأیید شدند: {max(0, int(done))}",
+    ]
+    if released:
+        lines.append(f"↩️ گروه‌هایی که باز گذاشتی به فهرست برگشت: {int(released)}")
+    lines += [
+        "",
+        "ممنون که کمک کردی ❤️ اگر بعداً خواستی ادامه بدهی، از همین منو «شروع همکاری» را بزن.",
+    ]
+    return "\n".join(lines), {
+        "inline_keyboard": [
+            [{"text": "🚀 شروع دوباره", "callback_data": "co:start"}],
+            [{"text": "📋 وظایف من", "callback_data": "co:tasks"}],
+        ]
+    }
 
 
 def history_view(rows: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:

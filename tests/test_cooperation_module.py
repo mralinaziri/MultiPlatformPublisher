@@ -400,6 +400,34 @@ def test_rate_limit_stops_repeated_requests(app):
 
 # -------------------------------------------------------------------- views
 
+def test_rejecting_a_group_drops_it_for_everyone_and_hands_the_next(no_cooldown):
+    app = no_cooldown
+    _bot(app, "rej_bot", "900031")
+    _add_group(app, "https://t.me/coop_refused")
+    _add_group(app, "https://t.me/coop_next")
+
+    outcome = app.cooperation.request_task("7301")
+    assert outcome["state"] == "task"
+    refused = int(outcome["task"]["group_id"])
+    rejected = app.cooperation.reject_group("7301", int(outcome["task"]["id"]))
+
+    # The same volunteer gets another group right away.
+    assert rejected["state"] == "task"
+    assert int(rejected["task"]["group_id"]) != refused
+    texts, markup = coop_texts.rejected_view(rejected)
+    assert "از فهرست خارج شد" in texts
+    assert "co:reject:" in json.dumps(markup, ensure_ascii=False)
+
+    # The refused group is gone for everyone, not only for that volunteer.
+    row = next(
+        row for row in app.cooperation.list_groups() if int(row["id"]) == refused
+    )
+    assert row["status"] == "disabled"
+    app.cooperation.finish_flow("7302")
+    other = app.cooperation.request_task("7302")
+    assert other.get("state") == "empty" or int(other["task"]["group_id"]) != refused
+
+
 def test_task_view_contains_the_link_and_every_bot(no_cooldown):
     app = no_cooldown
     _bot(app, "bot_r", "900151")

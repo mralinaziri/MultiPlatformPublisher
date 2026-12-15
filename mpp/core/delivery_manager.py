@@ -532,9 +532,35 @@ class DeliveryManager:
         permission = await self._permission_for(adapter, permission_key, external_id)
         if permission != "permitted":
             code = "PERMISSION_DENIED" if permission == "denied" else "PERMISSION_UNKNOWN"
+            text = f"destination permission is '{permission}' (only 'permitted' is allowed)"
+            # A plain "denied" hides the real cause. The adapter knows whether
+            # the bot is missing from the chat or just has no send right, and
+            # the operator needs that difference to fix it.
+            reason_of = getattr(adapter, "permission_reason", None)
+            reason = reason_of(external_id) if callable(reason_of) else ""
+            if permission == "denied" and reason == "NOT_MEMBER":
+                code = "BOT_NOT_MEMBER"
+                text = (
+                    "the bot is not a member of this chat (getChatMember: chat not found); "
+                    "add the bot to the group as a member"
+                )
+            elif permission == "denied" and reason == "KICKED":
+                code = "BOT_REMOVED"
+                text = "the bot was removed (kicked) from this chat; add it back as a member"
+            elif permission == "denied" and reason == "GROUP_SEND_RESTRICTED":
+                text = (
+                    "the group allows only administrators to send messages; open "
+                    "'send messages' for members or accept the bot as an administrator"
+                )
+            elif permission == "denied" and reason == "CHANNEL_NEEDS_ADMIN":
+                text = (
+                    "a channel accepts posts only from an administrator with "
+                    "can_post_messages; a plain member cannot publish"
+                )
+            elif permission == "denied" and reason == "MUTED":
+                text = "the bot is muted in this chat (can_send_messages=false)"
             return self._finish(
-                claimed, "needs_manager_review", code,
-                f"destination permission is '{permission}' (only 'permitted' is allowed)",
+                claimed, "needs_manager_review", code, text
             )
 
         if use_forward:

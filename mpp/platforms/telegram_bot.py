@@ -82,6 +82,10 @@ class TelegramBotAdapter(BaseAdapter):
         self.api_base = api_base.rstrip("/")
         self.timeout = timeout
         self._bot_id: int | None = None
+        # Why the last check_permission() refused a chat. The verdict alone
+        # cannot tell "the bot is not a member" apart from "the bot is a
+        # member but may not post", and the two need different fixes.
+        self._permission_reasons: dict[str, str] = {}
         # When no proxy is configured the transport stays exactly as before:
         # a plain urllib.request.urlopen (which still honours HTTP(S)_PROXY).
         self.proxy_url = ""
@@ -246,6 +250,17 @@ class TelegramBotAdapter(BaseAdapter):
         member = payload.get("result") or {}
         return str(member.get("status") or ""), member
 
+    def permission_reason(self, destination_external_id: str) -> str:
+        """Why the last check_permission() refused this chat ('' when allowed).
+
+        Values: NOT_MEMBER, KICKED, CHANNEL_NEEDS_ADMIN, NO_POST_RIGHT,
+        GROUP_SEND_RESTRICTED, MUTED, DENIED, UNKNOWN.
+        """
+        return self._permission_reasons.get(str(destination_external_id), "")
+
+    def _set_reason(self, chat_id: str, reason: str) -> None:
+        self._permission_reasons[str(chat_id)] = reason
+
     async def check_permission(self, destination_external_id: str) -> str:
         """Rights to post here, honouring the channel vs group difference.
 
@@ -256,24 +271,38 @@ class TelegramBotAdapter(BaseAdapter):
         "send messages" permission is sufficient. An unknown chat type is
         treated like a channel (fail closed).
         """
+        chat_id = str(destination_external_id)
         if not self.enabled:
             return "unknown"
         try:
-            status, member = await self._member_status(destination_external_id)
+            status, member = await self._member_status(chat_id)
             chat = await asyncio.to_thread(
-                self._request, "getChat", {"chat_id": destination_external_id}
+                self._request, "getChat", {"chat_id": chat_id}
             )
         except TelegramAPIError as exc:
             # 400 includes "chat not found": the bot is not a member of the
             # destination, so posting is impossible (fail closed, but loudly).
             if exc.code in {400, 403, 404}:
+                text = str(exc.description or "").lower()
+                if "chat not found" in text or "peer_id_invalid" in text:
+                    self._set_reason(chat_id, "NOT_MEMBER")
+                    log.warning(
+                        "destination %s: the bot is not a member of this chat "
+                        "(getChatMember: %s); add the bot to the group as a member",
+                        chat_id, exc.description,
+                    )
+                else:
+                    self._set_reason(chat_id, "DENIED")
                 return "denied"
+            self._set_reason(chat_id, "UNKNOWN")
             return "unknown"
         except Exception:  # noqa: BLE001 - fail closed
             log.debug("check_permission: ignored error", exc_info=True)
+            self._set_reason(chat_id, "UNKNOWN")
             return "unknown"
 
         if not status:
+            self._set_reason(chat_id, "UNKNOWN")
             return "unknown"
         chat_info = chat.get("result") or {}
         chat_type = str(chat_info.get("type") or "")
@@ -287,23 +316,40 @@ class TelegramBotAdapter(BaseAdapter):
         )
 
         if status == "creator":
+            self._set_reason(chat_id, "")
             return "permitted"
         if status == "administrator":
             if is_channel:
-                return "permitted" if member.get("can_post_messages", False) else "denied"
+                if member.get("can_post_messages", False):
+                    self._set_reason(chat_id, "")
+                    return "permitted"
+                self._set_reason(chat_id, "NO_POST_RIGHT")
+                return "denied"
             # Group administrators are not bound by the group's default
             # permissions; only an explicit mute removes the right.
-            return "permitted" if member.get("can_send_messages", True) else "denied"
+            if member.get("can_send_messages", True):
+                self._set_reason(chat_id, "")
+                return "permitted"
+            self._set_reason(chat_id, "MUTED")
+            return "denied"
         if status in {"member", "restricted"}:
             if status == "restricted" and not member.get("is_member", False):
+                self._set_reason(chat_id, "NOT_MEMBER")
                 return "denied"
             if is_channel:
                 # A plain member of a channel cannot publish; admin is required.
+                self._set_reason(chat_id, "CHANNEL_NEEDS_ADMIN")
                 return "denied"
             if group_send_blocked:
+                self._set_reason(chat_id, "GROUP_SEND_RESTRICTED")
                 return "denied"
-            return "permitted" if member.get("can_send_messages", True) else "denied"
+            if member.get("can_send_messages", True):
+                self._set_reason(chat_id, "")
+                return "permitted"
+            self._set_reason(chat_id, "MUTED")
+            return "denied"
         # left | kicked | anything else: the bot cannot post there.
+        self._set_reason(chat_id, "NOT_MEMBER" if status == "left" else "KICKED")
         return "denied"
 
     async def check_source_access(self, source_external_id: str) -> tuple[str, str]:

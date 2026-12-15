@@ -142,11 +142,13 @@ def test_start_shows_the_six_sections_of_the_owner_card(app):
     positions = [menu.index(label) for label in labels]
     assert positions == sorted(positions)
     # The card's layout exactly: three rows of two buttons, then the exam
-    # helper alone across the fourth row.
+    # helper alone across the fourth row, then the volunteer door.
     keyboard = recorder.markups[-1]["inline_keyboard"]
-    assert len(keyboard) == 4
+    assert len(keyboard) == 5
     assert all(len(row) == 2 for row in keyboard[:3])
     assert [row["text"] for row in keyboard[3]] == ["📝 امتحان یار"]
+    assert [row["text"] for row in keyboard[4]] == ["🤖 افزودن ربات‌ها به گروه"]
+    assert keyboard[4][0]["callback_data"] == "co:menu"
     # Cooperation left the main menu for the forwarder, the bell is gone, and
     # the admin entry is never offered to a customer.
     assert "همکاری با ما" not in menu
@@ -154,7 +156,7 @@ def test_start_shows_the_six_sections_of_the_owner_card(app):
     assert "پنل مدیریت" not in menu
 
     asyncio.run(bot.hub.handle_callback(_callback("hub:fwd", CUSTOMER_ID)))
-    assert "hub:coop" in recorder.all_markup_text()
+    assert "hub:coop" not in json.dumps(recorder.markups[-1], ensure_ascii=False)
 
 
 def test_admin_entry_is_not_reachable_by_a_customer(app):

@@ -1630,7 +1630,14 @@ def handle_update(
             send(chat_id, text, markup)
             return
         if data == "co:guide":
-            text, markup = coop_texts.guide_view()
+            text, markup = coop_texts.guide_view(service.active_bot_profiles())
+            send(chat_id, text, markup)
+            return
+        if data == "co:finish":
+            outcome = service.finish_flow(user_id)
+            text, markup = coop_texts.finished_view(
+                int(outcome.get("done") or 0), int(outcome.get("released") or 0)
+            )
             send(chat_id, text, markup)
             return
         if data == "co:contact":
@@ -1640,6 +1647,17 @@ def handle_update(
         if data == "co:history":
             rows = service.helper_history(user_id)
             text, markup = coop_texts.history_view(rows)
+            send(chat_id, text, markup)
+            return
+        if data.startswith("co:reject:"):
+            try:
+                outcome = service.reject_group(
+                    user_id, int(data.rsplit(":", 1)[-1])
+                )
+            except (TypeError, ValueError) as exc:
+                send(chat_id, f"ثبت نشد: {exc}")
+                return
+            text, markup = coop_texts.rejected_view(outcome)
             send(chat_id, text, markup)
             return
         if data.startswith("co:ok:"):

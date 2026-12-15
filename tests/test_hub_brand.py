@@ -133,8 +133,11 @@ def test_exam_helper_sits_on_the_fourth_row_and_opens_the_stored_link(app):
     asyncio.run(bot.handle_update({"message": _message("/start", CUSTOMER_ID)}))
 
     keyboard = recorder.markup(CUSTOMER_ID)["inline_keyboard"]
-    assert len(keyboard) == 4
+    assert len(keyboard) == 5
     assert [button["text"] for button in keyboard[3]] == ["📝 امتحان یار"]
+    # The add-bots door sits right under it and opens the cooperation module.
+    assert [button["text"] for button in keyboard[4]] == ["🤖 افزودن ربات‌ها به گروه"]
+    assert keyboard[4][0]["callback_data"] == "co:menu"
 
     # Without an address it explains itself instead of showing a dead button.
     asyncio.run(bot.hub.handle_callback(_callback("hub:exam", CUSTOMER_ID)))

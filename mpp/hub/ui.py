@@ -49,6 +49,10 @@ MAIN_ROWS: tuple[tuple[tuple[str, str], ...], ...] = (
 # It opens an external system, so it becomes a real link only once the owner
 # stores one (admin content → «لینک امتحان یار»).
 MAIN_WIDE: tuple[tuple[str, str], ...] = (("📝 امتحان یار", "hub:exam"),)
+# Row five: the volunteer door, right under the exam helper. It replaces the
+# old «همکاری با ما» button of the forwarder card and opens the cooperation
+# module of the manager bot (one group per message, real verification).
+MAIN_ADD_BOTS: tuple[tuple[str, str], ...] = (("🤖 افزودن ربات‌ها به گروه", "co:menu"),)
 # Utility, not a product: the owner-only door on its own row. Cooperation
 # lives inside the forwarder section, and the notification switch is gone.
 MAIN_EXTRA = (("⚙️ پنل مدیریت", "hub:adm"),)
@@ -322,6 +326,8 @@ class HubUI:
         rows = [[*_buttons(group)] for group in MAIN_ROWS]
         if MAIN_WIDE:
             rows.append(_buttons(MAIN_WIDE))
+        if MAIN_ADD_BOTS:
+            rows.append(_buttons(MAIN_ADD_BOTS))
         extra = list(MAIN_EXTRA)
         if not self.is_admin(user_id):
             extra = [pair for pair in extra if pair[1] != "hub:adm"]
@@ -925,7 +931,6 @@ class HubUI:
         rows = [
             _buttons((("🔑 ورود مشتریان فعلی", "hub:fwd:panel"),)),
             _buttons((("🆕 ثبت‌نام مشتریان جدید", "hub:fwd:plans"),)),
-            _buttons((("🤝 همکاری با ما", "hub:coop"),)),
             _buttons(BACK_ROW),
         ]
         await self._show(chat_id, message_id, _clip("\n".join(parts)), _kb(rows))

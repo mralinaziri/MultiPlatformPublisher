@@ -28,7 +28,13 @@ excel = ["openpyxl>=3.1"]
 studio = ["PySide6>=6.7"]
 # `mpp auth` / `join-links` / `export-invites` and any user-kind account.
 joiner = ["telethon>=1.36"]
-full = ["Pillow>=10", "openpyxl>=3.1", "telethon>=1.36", "PySide6>=6.7"]
+# Link downloader for the manager bot (`/dl`, `/mp3`, any link it receives).
+# Direct file URLs work without it; Instagram/YouTube/TikTok need it.
+downloader = ["yt-dlp>=2025.1.15"]
+full = [
+    "Pillow>=10", "openpyxl>=3.1", "telethon>=1.36", "PySide6>=6.7",
+    "yt-dlp>=2025.1.15",
+]
 dev = ["pytest>=8", "pytest-cov>=5", "ruff==0.17.6"]
 
 [project.scripts]

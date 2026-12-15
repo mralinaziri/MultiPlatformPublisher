@@ -5,6 +5,47 @@
 
 ---
 
+## [Unreleased] — ۲۰۲۶-۱۲-۱۰
+
+### Added — دکمهٔ «این گروه ربات را قبول نمی‌کند» و دکمهٔ «افزودن ربات‌ها» در منوی اصلی
+
+- **چرا:** بعضی گروه‌ها ربات را نمی‌پذیرند؛ اگر همان گروه در صف بماند، هر همکار بعدی
+  وقتش را برای آن تلف می‌کند. همکار باید بتواند گروه را یک‌بار برای همیشه رد کند و
+  بی‌وقفه گروه بعدی را بگیرد. دکمهٔ همکاری هم از کارت فوروارد برداشته شد و
+  «افزودن ربات‌ها» در منوی اصلی، زیر «امتحان یار» نشست.
+- **کد:** `mpp/cooperation/service.py` متد `reject_group()` (وظیفه لغو، گروه
+  `enabled=False` و `status='disabled'` برای همه، شمارندهٔ `rejected_tasks`، سپس
+  تخصیص گروه بعدی)؛ `mpp/cooperation/texts.py` برچسب `REJECT_LABEL`، دکمهٔ
+  `co:reject:<id>` در صفحهٔ وظیفه و نتیجه، و `rejected_view()`؛ هندلر `co:reject:` در
+  `mpp/admin/bot.py` و `mpp/sub_bots.py`؛ `mpp/hub/ui.py` ردیف `MAIN_ADD_BOTS`
+  («🤖 افزودن ربات‌ها به گروه» → `co:menu`) زیر ردیف «امتحان یار» و حذف دکمهٔ
+  «همکاری با ما» از کارت فوروارد.
+- **تست:** `ruff` سبز؛ `pytest tests/test_cooperation_module.py tests/test_cooperation_pool.py
+  tests/test_admin_bot.py tests/test_sub_bot_helpers.py tests/test_hub.py
+  tests/test_hub_brand.py -q` → **۱۰۷ passed**.
+
+### Added — جریان «همکاری» با لینک عمومی گروه، دو ربات واقعی و دکمهٔ «تمام شد»
+
+- **چرا:** فقط صاحب/ادمین گروه می‌تواند ربات را اضافه کند؛ Bot API متد join ندارد.
+  پس ربات باید آدم‌ها را یکی‌یکی راهنمایی کند و خودش عضویت را تأیید کند. آیدی عددی
+  گروه برای دعوت کار نمی‌کند؛ لینک عمومی `t.me/<username>` لازم است.
+- **کد:** `mpp/cooperation/texts.py` نام نمایشی و `@username` را از getMe نشان می‌دهد،
+  فقط یک لینک در هر پیام، دکمه‌های «ربات‌ها را اضافه کردم، چک کن» و «تمام شد»، و
+  `finished_view`؛ `mpp/cooperation/service.py` متدهای `refresh_bot_identity()`،
+  `finish_flow()`، `active_bot_profiles()` و تنظیم `coop.campaign_group_ids` (خالی =
+  همهٔ گروه‌ها)؛ `mpp/cooperation/verifier.py` متد `get_me()`؛ هندلر `co:finish` در
+  `mpp/admin/bot.py` و `mpp/sub_bots.py`. وضعیت هر همکار در جدول‌های `coop_*` می‌ماند،
+  پس ری‌استارت ربات جریان را از همان گروه ادامه می‌دهد.
+- **دادهٔ محلی (نه در مخزن):** لینک عمومی ۱۵ گروه در `coop_groups.invite_link` و
+  `destinations.invite_link`؛ فقط دو ربات `alinaziribot` و `Aria_AutogaleryBot` در
+  جریان فعال‌اند؛ `campaign_group_ids` روی همان ۱۵ گروه تنظیم شد.
+- **تست:** `ruff check mpp/cooperation mpp/admin/bot.py mpp/sub_bots.py` سبز؛
+  `pytest tests/test_cooperation_module.py tests/test_cooperation_pool.py
+  tests/test_admin_bot.py tests/test_sub_bot_helpers.py -q` → **۵۶ passed**؛ اجرای
+  واقعی جریان روی کپی دیتابیس با Bot API واقعی: `getMe` هر دو ربات، پیام وظیفه،
+  بررسی `getChatMember` (هر دو `missing` → همان لینک + دلیل)، بستن با `finish_flow`.
+  بیلد/ری‌استارت انجام نشد؛ موتور در حال اجرا کد قبلی را دارد.
+
 ## [Unreleased] — ۲۰۲۶-۱۲-۰۹
 
 ### Added — ریشهٔ پر شدن صف: مقصد مرده بعد از ۵ خطای دسترسی از چرخهٔ ارسال کنار می‌رود
@@ -47,7 +88,15 @@
   اجرای دوبارهٔ تسک → «engine already running (pid 23836, heartbeat 5s) - nothing to do»؛
   breadcrumb هر ~۳۵ ثانیه تازه؛ watchdog هیچ ری‌استارتی نکرد؛ تحویل ۳۱۵۴–۳۱۵۷ به تلگرام رسید.
   `pytest tests/test_hybrid_engine.py` → **۱۱ passed**؛ `ruff` سبز.
-  **تست‌نشده:** بوت واقعی و بیلد نصب‌شدهٔ `mpp.exe` (هنوز کد قدیمی دارد — T-097).
+- **بیلد نصب‌شده (T-097، ۱۰:۴۰):** `dist/MPP/mpp.exe` (۱۹٬۵۳۹٬۰۷۳ بایت،
+  `sha256 9e9a7085ca6e58f2…`) روی `%LOCALAPPDATA%\MultiPlatformPublisher\mpp.exe`
+  کپی شد؛ بکاپ نسخهٔ قبلی (`sha256 c2f677de…`) در
+  `logs/app-backup-20261209-103934`. `_internal` دست نخورد (زیرمجموعهٔ دقیق فایل‌های
+  بیلد تازه، همان اندازه‌ها) تا کتابخانه‌های PySide6 نصب‌شده حفظ شوند.
+  استارت از همان VBS استارتاپ → PID 14864 (۱۰:۴۴:۳۸)، لاگ
+  `started the engine (logon autostart), pid 14864`؛ heartbeat هر ~۳۰ ثانیه؛
+  watchdog در ۱۰:۴۵ و ۱۰:۵۰ هیچ ری‌استارتی نکرد؛ هیچ خط `stalled` از بیلد تازه نبود.
+  **تست‌نشده:** بوت واقعی ویندوز (T-099).
 
 ## [Unreleased] — ۲۰۲۶-۱۲-۰۸
 

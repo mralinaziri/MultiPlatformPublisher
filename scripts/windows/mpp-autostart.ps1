@@ -1,16 +1,21 @@
-# MPP logon starter: one engine, one tunnel, no duplicates.
+# MPP logon/startup starter: one engine, one tunnel, no duplicates.
 #
-# Runs from the MPP-Autostart scheduled task (AtLogOn, 75s delay) and is safe
-# to run by hand at any time:
+# Runs from the MPP-Autostart scheduled task (AtStartup + AtLogOn with a short
+# delay) and is safe to run by hand at any time:
 #   1. starts the SOCKS tunnel app (v2rayN) when 127.0.0.1:10808 has no
 #      listener, and waits for it before starting the engine;
 #   2. starts mpp.exe only when no live engine exists;
 #   3. never starts a second copy, and never touches the database.
+#
+# Exit 0 means "an engine is running". Exit 1 means the start was attempted and
+# failed, so Task Scheduler can retry it (RestartCount) and the watchdog picks
+# it up too.
 
 param(
     [int]$TunnelPort = 10808,
     [string]$TunnelExe = $env:MPP_TUNNEL_EXE,
-    [int]$TunnelWaitSeconds = 90
+    [int]$TunnelWaitSeconds = 120,
+    [int]$EngineStartTimeoutSeconds = 90
 )
 
 $ErrorActionPreference = 'Continue'
@@ -84,5 +89,22 @@ Start-Process -FilePath $exe `
     -ArgumentList 'run', '--confirm-live' `
     -WorkingDirectory $root `
     -WindowStyle Hidden
-Write-AutostartLog 'started the engine (logon autostart)'
+
+# Confirm the process really appeared. A silent failure here used to leave the
+# engine down until the next watchdog run (up to five minutes).
+$started = $null
+$waited = 0
+while ($waited -lt $EngineStartTimeoutSeconds) {
+    Start-Sleep -Seconds 3
+    $waited += 3
+    $started = Get-Process -Name 'mpp' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($started) { break }
+}
+
+if (-not $started) {
+    Write-AutostartLog "engine did not start within ${EngineStartTimeoutSeconds}s - asking the scheduler to retry"
+    exit 1
+}
+
+Write-AutostartLog "started the engine (logon autostart), pid $($started.Id)"
 exit 0

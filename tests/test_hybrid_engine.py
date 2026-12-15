@@ -182,6 +182,40 @@ def test_the_heartbeat_keeps_beating_while_a_claim_blocks(app):
         engine.stop()
 
 
+def test_a_slow_first_sync_never_blocks_the_engine_loop(app):
+    """A cloud that stalls at boot must not look like a hung engine.
+
+    Owner's PC: six webhook calls time out for about five minutes at startup;
+    the loop then never wrote ``data/engine-alive.json`` and the five-minute
+    Windows watchdog killed a healthy engine over and over.
+    """
+    import threading
+
+    service = FakeService(app)
+    engine = HybridEngine(service)
+    engine.cfg = replace(
+        app.config.cloud, heartbeat_seconds=30.0, claim_interval_seconds=0.05
+    )
+    release = threading.Event()
+
+    def blocked_sync():
+        release.wait(5.0)
+        return {"ok": True}
+
+    service.sync = blocked_sync  # type: ignore[method-assign]
+    engine.start()
+    try:
+        alive = app.config.data_dir / "engine-alive.json"
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and not alive.exists():
+            time.sleep(0.05)
+        assert alive.exists()
+        assert engine.stats()["running"] is True
+    finally:
+        release.set()
+        engine.stop()
+
+
 def test_a_cycle_that_never_returns_is_reported_as_stalled(app):
     service = FakeService(app)
     engine = HybridEngine(service)

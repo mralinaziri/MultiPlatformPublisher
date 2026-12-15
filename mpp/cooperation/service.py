@@ -43,6 +43,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "task_timeout_minutes": 60,
     # Anti-spam: the same Telegram user cannot ask again this fast.
     "request_cooldown_seconds": 3,
+    # Empty = every enabled group is in the queue. A list of coop group ids
+    # restricts the flow to one campaign (the current 15-group list).
+    "campaign_group_ids": [],
 }
 
 STATUS_LABELS_FA: dict[str, str] = {
@@ -113,6 +116,8 @@ class CooperationService:
             value = max(5, min(int(value), 24 * 60))
         elif key == "request_cooldown_seconds":
             value = max(0, min(int(value), 3600))
+        elif key == "campaign_group_ids":
+            value = sorted({int(item) for item in (value or []) if int(item) > 0})
         with self.db.session() as session:
             row = session.get(Setting, SETTING_PREFIX + key)
             encoded = json.dumps(value)
@@ -461,10 +466,150 @@ class CooperationService:
                 "id": int(bot.id),
                 "account_id": bot.account_id,
                 "username": bot.username,
+                "title": bot.title or bot.username,
                 "bot_user_id": bot.bot_user_id,
             }
             for bot in rows
         ]
+
+    def active_bot_profiles(self) -> list[dict[str, Any]]:
+        """The bots the cooperation flow asks for, with their display names."""
+        with self.db.session() as session:
+            return self._active_bots(session)
+
+    def refresh_bot_identity(self, verifier=None) -> dict[str, int]:
+        """Ask getMe for each active bot: exact display name and @username.
+
+        The panel labels are working names ("bot2", "sub-1-bot1"); the text a
+        volunteer reads must show what Telegram shows. A failed getMe keeps the
+        stored values, so the flow never loses a bot because of one bad call.
+        """
+        if verifier is None:
+            return {"updated": 0, "failed": 0}
+        updated = failed = 0
+        with self.db.session() as session:
+            rows = (
+                session.query(CooperationBot)
+                .filter(CooperationBot.active.is_(True))
+                .order_by(CooperationBot.id)
+                .all()
+            )
+            bots = [
+                {"id": int(bot.id), "account_id": bot.account_id,
+                 "username": bot.username, "bot_user_id": bot.bot_user_id}
+                for bot in rows
+            ]
+        for bot in bots:
+            try:
+                me = verifier.get_me(bot) or {}
+            except Exception:  # noqa: BLE001 - one bad token is not fatal
+                me = {}
+            user_id = str(me.get("id") or "").strip()
+            if not user_id:
+                failed += 1
+                continue
+            username = str(me.get("username") or "").strip().lstrip("@")
+            title = str(me.get("first_name") or "").strip()
+            with self.db.session() as session:
+                row = session.get(CooperationBot, int(bot["id"]))
+                if row is None:
+                    continue
+                if username:
+                    row.username = username[:256]
+                if title:
+                    row.title = title[:256]
+                row.bot_user_id = user_id[:32]
+                row.last_checked_at = self._now()
+                session.commit()
+            updated += 1
+        return {"updated": updated, "failed": failed}
+
+    def finish_flow(self, telegram_user_id: Any, *, actor: str = "helper") -> dict[str, Any]:
+        """«تمام شد»: close the open task and stop sending links.
+
+        The group goes back to the queue, so another volunteer can take it. The
+        helper row stays, with the count of groups they already finished.
+        """
+        user_id = str(telegram_user_id or "").strip()
+        released = 0
+        done = 0
+        with self.db.session() as session:
+            helper = (
+                session.query(CooperationHelper)
+                .filter(CooperationHelper.telegram_user_id == user_id)
+                .first()
+            )
+            if helper is not None:
+                done = int(helper.completed_tasks or 0)
+                open_tasks = (
+                    session.query(CooperationTask)
+                    .filter(
+                        CooperationTask.helper_id == int(helper.id),
+                        CooperationTask.status.in_(OPEN_TASK_STATUSES),
+                    )
+                    .all()
+                )
+                for task in open_tasks:
+                    group = session.get(CooperationGroup, int(task.group_id))
+                    task.status = "cancelled"
+                    task.finished_at = self._now()
+                    task.last_error = "همکار جریان را تمام کرد"
+                    if group is not None and group.status != "completed":
+                        group.status = "waiting"
+                        group.assigned_helper_id = None
+                        group.assigned_at = None
+                    released += 1
+                helper.last_active_at = self._now()
+                session.commit()
+        if released:
+            self._audit(actor, "coop_flow_finished", "helper", 0,
+                        {"open_tasks": released})
+        return {"state": "finished", "done": done, "released": released}
+
+    def reject_group(self, telegram_user_id: Any, task_id: int, *,
+                     note: str = "", actor: str = "helper") -> dict[str, Any]:
+        """«این گروه ربات را قبول نمی‌کند»: the group leaves every queue.
+
+        The open task is cancelled, the group is disabled for the whole
+        campaign so no other volunteer is sent there, and the same volunteer
+        gets the next group right away.
+        """
+        user_id = str(telegram_user_id or "").strip()
+        now = self._now()
+        with self.db.session() as session:
+            task = session.get(CooperationTask, int(task_id))
+            if task is None:
+                raise CooperationError("وظیفه پیدا نشد")
+            helper = session.get(CooperationHelper, int(task.helper_id))
+            if helper is None or helper.telegram_user_id != user_id:
+                raise CooperationError("این وظیفه مال شما نیست")
+            if task.status not in OPEN_TASK_STATUSES:
+                return {"state": "closed", "task": self.task(int(task.id))}
+            group = session.get(CooperationGroup, int(task.group_id))
+            group_id = int(task.group_id)
+            title = (group.title or group.external_id) if group is not None else ""
+            reason = (note or f"ربات را نپذیرفت (همکار {user_id})")[:500]
+            task.status = "cancelled"
+            task.finished_at = now
+            task.last_error = reason
+            helper_id = int(helper.id)
+            helper.rejected_tasks = int(helper.rejected_tasks or 0) + 1
+            helper.last_active_at = now
+            if group is not None:
+                group.enabled = False
+                group.status = "disabled"
+                group.assigned_helper_id = None
+                group.assigned_at = None
+                group.last_error = reason
+            session.commit()
+        self._audit(actor, "coop_group_rejected", "group", group_id,
+                    {"task_id": int(task_id), "title": title})
+        outcome = self._assign(helper_id, actor=actor, exclude_group_id=group_id)
+        if outcome is None:
+            return {"state": "empty", "rejected": title}
+        if outcome.get("state") == "no_bots":
+            return {"state": "no_bots", "rejected": title}
+        return {**outcome, "rejected": title}
 
     def _presence(self, session, group_ids: list[int]) -> dict[tuple[int, int], str]:
         if not group_ids:
@@ -493,18 +638,25 @@ class CooperationService:
         return not self._missing_bots(session, group_id, bots)
 
     def _free_group_ids(self, session, limit: int = 25) -> list[int]:
-        rows = session.execute(
-            text(
-                "SELECT g.id FROM coop_groups g "
-                "WHERE g.enabled = 1 AND g.deleted_at IS NULL "
-                "AND g.status IN ('waiting','failed') "
-                "AND NOT EXISTS ("
-                "  SELECT 1 FROM coop_tasks t WHERE t.group_id = g.id "
-                "  AND t.status IN ('assigned','in_progress','needs_review')"
-                ") ORDER BY RANDOM() LIMIT :limit"
-            ),
-            {"limit": int(limit)},
-        ).fetchall()
+        campaign = [int(item) for item in (self.setting("campaign_group_ids") or [])]
+        query = (
+            "SELECT g.id FROM coop_groups g "
+            "WHERE g.enabled = 1 AND g.deleted_at IS NULL "
+            "AND g.status IN ('waiting','failed') "
+            "AND NOT EXISTS ("
+            "  SELECT 1 FROM coop_tasks t WHERE t.group_id = g.id "
+            "  AND t.status IN ('assigned','in_progress','needs_review')"
+            ")"
+        )
+        params: dict[str, Any] = {"limit": int(limit)}
+        if campaign:
+            names = []
+            for index, group_id in enumerate(campaign):
+                names.append(f":g{index}")
+                params[f"g{index}"] = group_id
+            query += f" AND g.id IN ({', '.join(names)})"
+        query += " ORDER BY RANDOM() LIMIT :limit"
+        rows = session.execute(text(query), params).fetchall()
         return [int(row[0]) for row in rows]
 
     def _assign(self, helper_id: int, *, actor: str = "helper",
@@ -724,6 +876,7 @@ class CooperationService:
                     "id": int(bot.id),
                     "account_id": bot.account_id,
                     "username": bot.username,
+                    "title": bot.title or bot.username,
                     "bot_user_id": bot.bot_user_id,
                 }
                 for bot in session.query(CooperationBot)
@@ -783,6 +936,7 @@ class CooperationService:
                     pending.append(
                         {
                             "username": bot["username"],
+                            "title": str(bot.get("title") or ""),
                             "status": status,
                             "error": str(outcome.get("error") or ""),
                         }
@@ -992,6 +1146,7 @@ class CooperationService:
             {
                 "id": int(bot.id),
                 "username": bot.username,
+                "title": bot.title or bot.username,
                 "bot_user_id": bot.bot_user_id,
             }
             for bot in session.query(CooperationBot)

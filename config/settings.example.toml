@@ -171,3 +171,18 @@ sync_interval_seconds = 300
 request_timeout = 15
 # true = the Worker webhook owns each bot's updates while this PC is off.
 webhook_managed = true
+
+[downloader]
+# Any link the owner sends to the manager bot is downloaded and sent back;
+# `/dl <link>` does the same explicitly and `/mp3 <link>` returns the audio
+# track (a message containing «آهنگ»/«mp3» asks for it too). Direct file URLs
+# need nothing extra; Instagram/YouTube/TikTok need `pip install "mpp[downloader]"`.
+enabled = true
+# Telegram's Bot API refuses a bot upload above 50 MB, so this cannot be higher.
+max_mb = 50
+directory = "data/media/downloads"
+timeout_seconds = 60
+# MP3 conversion needs ffmpeg on PATH; without it the track stays m4a/opus.
+audio_format = "mp3"
+# Downloaded files are pruned after this many hours.
+keep_hours = 12

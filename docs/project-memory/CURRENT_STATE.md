@@ -385,4 +385,7 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 | مسیر زنده | `mpp.log`: `telegram bot API via proxy socks5h://127.0.0.1:10808`، polling مدیر فعال، تحویل ۳۱۵۴–۳۱۵۷ واقعاً به تلگرام رسید (`needs_manager_review / PERMISSION_UNKNOWN` — مشکل دسترسی مقصد، نه استارت) |
 | watchdog | از ۰۹:۱۹ تا ۰۹:۳۰ هیچ ری‌استارتی ثبت نکرد |
 | تست | `pytest tests/test_hybrid_engine.py` → **۱۱ passed**؛ `ruff` سبز |
-| **تست‌نشده** | بوت واقعی (reboot انجام نشد) و بیلد نصب‌شده: `mpp.exe` نصب‌شده هنوز کد قدیمی `engine.py` را دارد (T-097) |
+| بیلد نصب‌شده (T-097) | ۱۰:۴۰ `dist/MPP/mpp.exe` (`sha256 9e9a7085…`, ۱۹٬۵۳۹٬۰۷۳ بایت) روی نصب کپی شد؛ بکاپ `logs/app-backup-20261209-103934` (`c2f677de…`) |
+| استارت با بیلد تازه | ۱۰:۴۳:۰۶ `wscript` روی `Startup\MultiPlatformPublisher.vbs` → ۱۰:۴۴:۳۸ PID **14864**، لاگ `started the engine (logon autostart), pid 14864`؛ وب‌هوک ۸ ربات تا ۱۰:۴۴:۵۲؛ تحویل ۳۲۳۹ |
+| watchdog با بیلد تازه | چرخه‌های ۱۰:۴۵ و ۱۰:۵۰ بدون ری‌استارت؛ آخرین خط `watchdog.log` همان ۱۰:۴۰:۰۳ (قتل دستی قبلی) |
+| **تست‌نشده** | بوت واقعی ویندوز (T-099)؛ `mpp autostart status` هنوز `command` را خراب چاپ می‌کند (K-090 / T-098) |

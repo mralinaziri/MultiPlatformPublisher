@@ -107,9 +107,9 @@
 | T-092 | K-078: throttle اعلان «لینک آزاد نیست» | ایجنت | حداکثر یک اعلان در ساعت | **انجام** (`notifyAdminsOnce`) |
 
 | T-096 | اجرای یک‌بارهٔ ادمین: `powershell -ExecutionPolicy Bypass -File scripts\windows\register-autostart-task.ps1` | مالک | تسک `MPP-Autostart` دو تریگر (`AtStartup+1m`, `AtLogOn+45s`) و `RestartCount=3` داشته باشد | باز |
-| T-097 | بیلد و نصب تازهٔ `mpp.exe` با اصلاح `_schedule_sync` | ایجنت | بیلد نصب‌شده در بوت با ابر کند هیچ breadcrumb کهنه‌ای نداشته باشد | باز |
+| T-097 | بیلد و نصب تازهٔ `mpp.exe` با اصلاح `_schedule_sync` | ایجنت | بیلد نصب‌شده در بوت با ابر کند هیچ breadcrumb کهنه‌ای نداشته باشد | **انجام ۲۰۲۶-۱۲-۰۹ ۱۰:۴۰** (`dist/MPP/mpp.exe` → نصب، `sha256 9e9a7085…`، بکاپ `logs/app-backup-20261209-103934`؛ استارت از VBS → PID 14864، دو چرخهٔ watchdog بدون ری‌استارت) |
 | T-098 | `mpp autostart status` باید فایل `startup-mpp.vbs` را درست بخواند یا صریح بگوید «لانچر مدیریت‌نشده» | ایجنت | خروجی بی‌معنا (`-File "" & script & ""`) نماند | باز |
-| T-099 | تست واقعی بعد از reboot: تسک/ VBS، PID تازه، breadcrumb، تحویل یک پیام | مالک+ایجنت | گزارش با ساعت و PID در `CURRENT_STATE.md` | BLOCKED (نیازمند reboot مالک) |
+| T-099 | تست واقعی بعد از reboot: تسک/ VBS، PID تازه، breadcrumb، تحویل یک پیام | مالک+ایجنت | گزارش با ساعت و PID در `CURRENT_STATE.md` | BLOCKED (نیازمند reboot مالک؛ بیلد تازه حالا نصب است) |
 
 ## نحوهٔ افزودن وظیفه
 

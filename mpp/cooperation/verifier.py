@@ -64,6 +64,19 @@ class BotMembershipVerifier:
         )
         return adapter.call(method, fields)
 
+    def get_me(self, bot: dict[str, Any]) -> dict[str, Any]:
+        """The bot's own identity: numeric id, @username and display name."""
+        token = self._token(bot)
+        if not token:
+            return {}
+        try:
+            payload = self._request(token, "getMe", {}) or {}
+        except Exception:  # noqa: BLE001 - the stored values stay in force
+            log.debug("cooperation: getMe failed for bot %s", bot.get("id"))
+            return {}
+        result = payload.get("result") or {}
+        return result if isinstance(result, dict) else {}
+
     # ------------------------------------------------------------------- api
     def verify_group(
         self, external_id: str, bots: list[dict[str, Any]]
