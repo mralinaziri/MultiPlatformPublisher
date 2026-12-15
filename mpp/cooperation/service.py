@@ -1704,7 +1704,7 @@ class CooperationService:
                      actor: str = "helper") -> dict[str, Any]:
         """Compat: «این گروه ربات را قبول نمی‌کند» disables the group for everyone
         and hands the same volunteer the next mission."""
-        helper = self.register_helper(telegram_user_id)
+        self.register_helper(telegram_user_id)
         title = ""
         with self.db.session() as session:
             task = session.get(CooperationTask, int(task_id))
