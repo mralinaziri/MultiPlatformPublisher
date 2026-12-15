@@ -748,9 +748,17 @@ class CustomerService:
             found = {int(destination.id): destination for destination in rows}
             applied: list[int] = []
             skipped_foreign: list[int] = []
+            skipped_cooperation: list[int] = []
+            # Phase 6: a cooperation group is never a product. The guard lives
+            # on the write path, not only in the interface.
+            from ..cooperation.boundary import is_cooperation_destination
+
             for destination_id in chosen:
                 destination = found.get(destination_id)
                 if destination is None:
+                    continue
+                if is_cooperation_destination(session, destination):
+                    skipped_cooperation.append(destination_id)
                     continue
                 if destination.customer_id not in (None, customer.id):
                     skipped_foreign.append(destination_id)
@@ -783,6 +791,7 @@ class CustomerService:
             "trimmed": trimmed,
             "missing": [value for value in chosen if value not in found],
             "skipped_foreign": skipped_foreign,
+            "skipped_cooperation": skipped_cooperation,
             "removed": removed,
             "warning_fa": (
                 f"اشتراک شما اجازهٔ انتخاب حداکثر {limit} گروه را می‌دهد؛ "
@@ -796,7 +805,8 @@ class CustomerService:
             "select_destinations", customer_id,
             {"requested": len(requested), "allowed": limit, "selected": len(applied),
              "trimmed": trimmed, "removed": len(removed),
-             "skipped_foreign": len(skipped_foreign)},
+             "skipped_foreign": len(skipped_foreign),
+             "skipped_cooperation": len(skipped_cooperation)},
             actor=actor,
         )
         return result
@@ -844,6 +854,14 @@ class CustomerService:
             if destination is None:
                 raise CustomerError("گروه مقصد پیدا نشد")
             if customer_id is not None:
+                # Phase 6: the same line as the bulk path, with a clear error.
+                from ..cooperation.boundary import is_cooperation_destination
+
+                if is_cooperation_destination(session, destination):
+                    raise CustomerError(
+                        "این گروه، گروه همکاری است و وارد سهمیهٔ مشتری نمی‌شود؛ "
+                        "برای همکاری از بخش «همکاری با ما» استفاده کنید"
+                    )
                 customer = self._get(session, customer_id)
                 limit = int(customer.group_limit or 0)
                 if limit and destination.customer_id != customer.id:

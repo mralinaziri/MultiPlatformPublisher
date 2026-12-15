@@ -10,6 +10,11 @@
 > این سند **حافظهٔ اصلی ایجنت** است. اگر با کد ناسازگار بود، کد مرجع است و این سند
 > باید اصلاح شود (AGENTS.md بند ۱ گام ۶).
 
+
+> **۲۰۲۶-۱۲-۱۳ (فاز ۳، برنچ `feat/mpp-phase3-bot-ux`):** منوی «همکاری با ما» با هر شش گزینه، پیشرفت «X از Y ربات»، پنج دکمهٔ مأموریت، سه گزارش همکار، صف بررسی مدیر و اعلان‌های صف‌شده کار می‌کنند؛ همه با API شبیه‌سازی‌شده تست شده‌اند. `my_chat_member` الان از `getUpdates` به ماتریس می‌رسد و صف «نیازمند اصلاح» مسیر اصلاح شناسه دارد. K-093 بسته شد: `pytest tests` بدون `--deselect` → **۱۰۰۷ passed، ۱ skipped، ۷۲۳.۶s، exit 0**؛ `ruff check .` → exit 0. هیچ‌کدام از این مسیرها روی تلگرام واقعی و دیتابیس واقعی مالک آزموده نشده است.
+
+> **۲۰۲۶-۱۲-۱۰ (فاز ۲، برنچ `feat/mpp-phase2-core`):** ماتریس عضویت گروه × ربات پیاده شد؛ مهاجرت v32 فقط افزودنی است (سه جدول تازه + ۱۲ ستون + دو ایندکس) و روی کپی دیتابیس واقعی `31 -> 32` بدون تغییر هیچ شمارشی اجرا شد. اسکن هر خانه با Bot API، توزیع با امتیاز، سقف همکار و آزادسازی خودکار در `_maintenance_loop` هست. تست: ۹۷۹ passed، ۱ skipped، ۶۹۰s، exit 0 (یک تست قدیمی `test_admin_bot` که پیش از این هم بدون شبکه هنگ می‌کند استثنا شد — K-093). UI تازه‌ای ساخته نشد و هیچ‌کدام از این مسیرها روی تلگرام واقعی آزموده نشده است.
+
 > **۲۰۲۶-۱۲-۰۹:** صف کهنه با TTL ۴۸h (`[scheduler] delivery_ttl_hours`) تمیز شد (۱۸۲۳ تحویل `expired`، صفر `pending` بالای ۴۸h) و محافظ مقصد (`[maintenance] destination_fail_limit = 5`) اضافه شد: گروهی که پشت سر هم `PERMISSION_DENIED` بگیرد از چرخهٔ ارسال کنار می‌رود و با `mpp unblock-destinations --apply` برمی‌گردد. تست: ۹۸۶ passed.
 
 ---
@@ -49,7 +54,8 @@
 | **خرید درون هر ربات + رسید به مالک** | `TESTED` | `plans_view`/`handle_receipt_photo` در `mpp/sub_bots.py`، `AdminBot.send_receipt_card`، تحویل تصمیم با `SubBotService.send_to`، `tests/test_subbot_purchase.py` — commit `6f5b9f0`؛ در تلگرام واقعی دیده نشده (K-045) |
 | **لایهٔ Cloud / Always-On** | `DEPLOYED` (۲۰۲۶-۱۲-۰۶) | `cloud/` روی Cloudflare: `https://mpp-hybrid.alinaziri1381.workers.dev` (D1 `mpp-hybrid`، صف `mpp-jobs`/`mpp-jobs-dlq`، Cron `*/5`)؛ `cloud/test/worker.test.mjs` ۱۱ passed؛ وب‌هوک ۶ ربات ثبت و آپدیت واقعی دریافت شد |
 | **Heartbeat و Engine Supervisor** | `TESTED` (محلی) | `mpp/hybrid/engine.py`، `mpp/hybrid/service.py`، `tests/test_hybrid_engine.py` |
-| **ماژول همکاری با ما** | `TESTED` | `mpp/cooperation/` (service/verifier/texts/models)، مهاجرت ۲۹، پنل `CooperationCenterPage`، `tests/test_cooperation_module.py` ۲۰ passed؛ در تلگرام واقعی اجرا نشده (K-051) |
+| **ماژول همکاری با ما** | `TESTED` | `mpp/cooperation/` (service/verifier/texts/models/matrix/health/distribution/recovery) + فاز ۳ (`router.py`, `notify.py`)؛ مهاجرت‌های ۲۹/۳۲/۳۳؛ پنل `CooperationCenterPage`؛ `tests/test_cooperation_module.py` + `tests/test_coop_bot_flow.py` ۱۸ تست تازه؛ در تلگرام واقعی اجرا نشده (K-051) |
+| **ربات همکاری (فاز ۳) و اعلان صف‌شده (فاز ۲.۵)** | `TESTED` | منوی شش‌گزینه‌ای، پیشرفت مأموریت، پنج دکمهٔ واقعی، سه گزارش با صف بررسی، صفحهٔ گزارش مدیر، اعلان از `_maintenance_loop`؛ `pytest` ۱۰۲۱ passed exit 0؛ ماتریس روی دیتابیس واقعی هنوز صفر سطر است و اسکن واقعی اجرا نشده |
 | **پنل زیرساخت و سلامت ۲۴/۷** | `IMPLEMENTED` | `InfrastructurePage` در `mpp/admin/desktop.py` (بازکردن پنل در این محیط تست نشده) |
 
 جزئیات نیازمندی‌ها: [`APPROVED_REQUIREMENTS.md`](APPROVED_REQUIREMENTS.md)
@@ -389,3 +395,102 @@ HEAD = origin/main = b7a60a0  (پیش از commit این به‌روزرسانی
 | استارت با بیلد تازه | ۱۰:۴۳:۰۶ `wscript` روی `Startup\MultiPlatformPublisher.vbs` → ۱۰:۴۴:۳۸ PID **14864**، لاگ `started the engine (logon autostart), pid 14864`؛ وب‌هوک ۸ ربات تا ۱۰:۴۴:۵۲؛ تحویل ۳۲۳۹ |
 | watchdog با بیلد تازه | چرخه‌های ۱۰:۴۵ و ۱۰:۵۰ بدون ری‌استارت؛ آخرین خط `watchdog.log` همان ۱۰:۴۰:۰۳ (قتل دستی قبلی) |
 | **تست‌نشده** | بوت واقعی ویندوز (T-099)؛ `mpp autostart status` هنوز `command` را خراب چاپ می‌کند (K-090 / T-098) |
+
+
+---
+
+## ۱۹. فاز ۴ — مرکز فرماندهی عضویت در کنسول وب (۲۰۲۶-۱۲-۱۰)
+
+| پرسش | پاسخ واقعی امروز |
+|---|---|
+| کجاست؟ | همان کنسول وب `127.0.0.1:8765`؛ منوی ۱۴ «مرکز فرماندهی عضویت» با ۷ صفحه |
+| چند پنل؟ | **۲۹** (۲۲ قبلی + ۷ تازه)؛ هیچ پنل قبلی حذف یا تغییر نام نشد |
+| کد | `mpp/membership_center.py` (تازه)، `mpp/dashboard.py`، `mpp/dashboard_ui.py`، `mpp/cooperation/service.py`، `mpp/platforms/bot_admin.py` |
+| داده | `GET /api/membership?view=summary\|bots\|groups\|matrix\|tasks\|analytics\|errors\|helper` روی `coop_*` و `bot_group_memberships` |
+| نوشتن | `POST /api/console/membership-*` (ربات: افزودن/نام/فعال‌غیرفعال؛ گروه: ویرایش/فعال‌غیرفعال؛ مأموریت: آزادسازی/تخصیص مجدد/تأیید/رد) |
+| تماس با تلگرام | هیچ اکشن Bot API بدون تیک اجازهٔ مالک اجرا نمی‌شود؛ پاسخ: «اجرا نشد — نیاز به اجازهٔ مالک» |
+| مهاجرت | لازم نشد؛ روی دیتابیس واقعی هیچ مهاجرتی اجرا نشد |
+| تست | `pytest tests -q` → **۱۰۳۷ تست، ۰ شکست** (`exit 0`)؛ فایل تازه → **۱۶ passed**؛ `ruff check .` پاک؛ `compileall` → `exit 0` |
+| تست دستی | سرور واقعی + Browser panel: هفت صفحه رندر شد، توست گیت اجازه و تغییر فعال/غیرفعال دیده شد، بدون خطای کنسول |
+| **تأییدنشده** | اجرا روی دیتابیس واقعی مالک (T-107) و هر تماس واقعی Bot API (T-106) — K-096 |
+| **تست‌نشده** | بوت واقعی (reboot انجام نشد) و بیلد نصب‌شده: `mpp.exe` نصب‌شده هنوز کد قدیمی `engine.py` را دارد (T-097) |
+
+---
+
+## ۲۰. فاز ۵ — هوش و خودکارسازی عضویت (۲۰۲۶-۱۲-۱۲)
+
+| پرسش | پاسخ واقعی امروز |
+|---|---|
+| برنچ | `feat/mpp-phase5-intelligence` (worktree جدا، پایه `9fd6d8c`) |
+| دامنه | فقط ۱۵ گروه دارای لینک دعوت (از ۱۳۹)؛ کلید `domain_invite_only` پیش‌فرض روشن |
+| کد | `mpp/cooperation/scope.py`، `audit.py`، `watch.py`، `automation.py`، `reputation.py`؛ `membership_center.py`، `dashboard_ui.py`، `dashboard.py`، `app.py`، `service.py` |
+| داده | مهاجرت ۳۴ → جدول `membership_audit_logs`؛ `SCHEMA_VERSION = 34` |
+| پنل | **۳۰** پنل؛ تازه: `mcc-control` («کنترل و هوش») + فیلتر «فقط دارای لینک دعوت» |
+| API | ویوهای `control`, `health`, `reputation`, `audit`, `recovery`؛ اکشن‌های `membership-health-scan/reconcile/recovery-apply/assign-group/assign-due/switch/emergency-stop` |
+| اسکن واقعی | روی **کپی** دیتابیس: ۱۵ گروه، ۷ ربات، ۱۰۵ بررسی؛ همه `unknown` با کد `URLError` (پروکسی خاموش) — K-098 |
+| تست | `pytest tests -q` → ۱۰۵۸ جمع‌آوری، ۱۰۵۷ سبز، ۱ شکست زمان‌سنجی نامرتبط؛ فایل تازه → **۲۱ passed**؛ ruff پاک؛ `compileall` → `exit 0`؛ `scan_secrets --worktree` clean |
+| **تأییدنشده** | نتیجهٔ واقعی عضویت ۱۵ گروه (نیازمند روشن‌بودن پروکسی؛ T-108) و دیدن پنل تازه در مرورگر (T-109) |
+
+---
+
+## ۲۱. فاز ۶ — اتصال به فورواردر و حساب مشتری (۲۰۲۶-۱۲-۱۲)
+
+| پرسش | پاسخ واقعی امروز |
+|---|---|
+| کد | `mpp/cooperation/boundary.py`، `mpp/cooperation/integration.py`، گارد در `mpp/customers/service.py` |
+| مرز | انتخاب گروه مشتری، گروه همکاری را رد می‌کند (`skipped_cooperation`)؛ لینک تکی خطا می‌دهد |
+| دادهٔ واقعی (کپی) | ۱۳۹ گروه همکاری، ۱۵ در دامنه، ۱۳۹ در استخر قدیمی، ۰ گروه مشتری، ۰ تخلف |
+| اتصال | ویو `?view=integration` + کارت پنل: مشتری/سهمیه/پیوند همکار/ربات/خطا/دو کلید توقف |
+| جدول‌های قدیمی | `helpers`=۲، `helper_tasks`=۱۰ روی کپی؛ بدون نوشتن (تست سورس + تست شمارش) |
+| ماندگاری | تست بستن/بازکردن اپ: تعداد ردیف‌ها و تنظیم‌ها برابر |
+| تست | فایل فاز ۶ → **۱۴ passed** |
+| **تأییدنشده** | دیدن کارت پنل در مرورگر؛ اجرای گارد روی دیتابیس واقعی (فقط کپی) |
+
+---
+
+## ۲۲. فاز ۴ و ۵ روی برنچ یکجا (۲۰۲۶-۱۲-۱۴)
+
+| پرسش | پاسخ واقعی امروز |
+|---|---|
+| برنچ | `feat/mpp-phase4-5-2026-12-13` در worktree `E:\Work\tg-phase4-5-2026-12-13`؛ فاز ۲ و ۳ merge شده |
+| گیت schema | `MembershipCommandCenter.schema_state()`: با schema 31 پیام «دادهٔ این بخش موجود نیست (schema 31)» و `available: false`؛ هیچ صفر جعلی |
+| رهگیری | `membership_action` هر اکشن پنل را در `membership_audit_logs` با `dashboard:<name>` ثبت می‌کند (انجام‌شده و ردشده) |
+| گروه تازه | اکشن `group-add` + فرم «گروه تازه»؛ ذخیره در `coop_groups`، تکراری رد، بدون تماس تلگرام |
+| وزن‌ها | هفت وزن `w_*` با نوع `float` در Configuration Center قابل تنظیم‌اند |
+| دستهٔ اسکن | `health_batch_groups` (پیش‌فرض ۱۰)؛ قدیمی‌ترین بررسی اول می‌آید، پس یک پاس ساعت‌ها طول نمی‌کشد |
+| تست | `pytest tests` بدون `--deselect` → **۱۰۶۳ passed، ۱ skipped، ۲۰۶.۰۶s، exit 0**؛ ruff پاک؛ `scan_secrets --worktree` clean |
+| **تأییدنشده** | دیدن UI در مرورگر، هر تماس واقعی Bot API |
+
+---
+
+## ۲۳. فاز ۶ تا ۸ و مهاجرت دیتابیس واقعی (۲۰۲۶-۱۲-۱۴)
+
+| پرسش | پاسخ واقعی امروز |
+|---|---|
+| برنچ | `feat/mpp-phase6-8-integration` در worktree `E:\Work\tg-phase6-8-2026-12-14` (پایه `abd277b`) |
+| مرز فاز ۶ | `mpp/cooperation/boundary.py` + گارد در `mpp/customers/service.py`؛ روی کپی واقعی: ۱۴۲ مقصد، ۱۳۹ گروه همکاری، ۱۳۹ ردیف استخر قدیمی، ۰ مقصد متعلق به مشتری، ۰ تخلف |
+| اتصال | `mpp/cooperation/integration.py` (خواندنی) + ویو `integration` و کارت پنل؛ `helpers`/`helper_tasks` فقط خوانده می‌شوند |
+| دیتابیس واقعی | **schema 34**؛ ۷۲ جدول؛ ۳۸٫۴۰۶ ردیف؛ `coop_groups`=۱۳۹، `destinations`=۱۴۲، `customers`=۳، `deliveries`=۷۴۰۳ |
+| بکاپ پیش از مهاجرت | `%LOCALAPPDATA%\MultiPlatformPublisher\data\backups\mpp-pre-migration-20261214-195012.db` |
+| تست | `pytest tests` بدون `--deselect` → **۱۰۶۳ passed، ۱ skipped، ۲۵۴.۱۳s، exit 0**؛ ruff exit 0؛ `scan_secrets --worktree` clean |
+| رگرسیون فورواردر | روی کپی واقعی با آداپتور جعلی: `forwarded: 1`، `sent: 0`، `published` |
+| **تأییدنشده** | دیدن پنل در مرورگر (T-113)؛ هر تماس واقعی Bot API (T-106)؛ روشن‌کردن `auto_reassign` و اسکن دوره‌ای |
+
+
+---
+
+## ۲۴. فاز ۸ — ممیانی نهایی و بستهٔ تحویل (۲۰۲۶-۱۲-۱۴)
+
+| پرسش | پاسخ واقعی امروز |
+|---|---|
+| برنچ و کامیت | `feat/mpp-phase6-8-integration` در worktree `E:\Work\tg-phase6-8-2026-12-14`؛ پایه `2a16bb6` |
+| گزارش فاز ۸ | `docs/reports/mpp-phase8-2026-12-13.md` — جدول ۱۷ بند: **۱۲ PASS، ۰ FAIL، ۵ BLOCKED** |
+| اسکریپت snapshot | `scripts/phase8/delivery_snapshot.py` (فقط‌خواندنی، `mode=ro`، بدون شبکه) |
+| تست کامل برنچ | `pytest tests -o addopts="" -q -p no:cacheprovider` → **۱۰۶۳ passed، ۱ skipped، ۸۰۷٫۲۸s، exit 0** |
+| تست هدفمند همکاری/عضویت | ۹ فایل، **۱۴۳ تست**، exit 0 |
+| Lint و کامپایل | `ruff check .` exit 0 · `compileall mpp tests scripts` exit 0 |
+| اسکن Secret | `--worktree` و `--staged` → clean، exit 0 |
+| Snapshot روی کپی `mpp.db` | schema هدف ۳۴ / اعمال ۳۱ · ۳ ربات · ۴ اکانت · ۱۵۷ مقصد (۱۵۶ فعال) · ۱۵۴ گروه همکاری · ۰ بررسی عضویت |
+| جداسازی | `separation_report`: ۰ تخلف، `clean: true`؛ ۱۵۴ ردیف `helper_pool`، ۰ مقصد مشتری |
+| **تأییدنشده** | اسکن واقعی Bot API (T-106/T-108)، دیدن پنل (T-109)، فوروارد واقعی (T-114)، اجرا روی دیتابیس واقعی (T-113) |
+| نکته | روی کپی مخزن هیچ گروه همکاری `invite_link` ندارد (`coop_in_domain=0`) — همان K-097 |

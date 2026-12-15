@@ -10,6 +10,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from ..cooperation import router as coop_router
 from ..cooperation import texts as coop_texts
 from ..logging_setup import redact_text
 from ..membership import GATE_MARKUP, GATE_TEXT, MembershipGate
@@ -763,148 +764,36 @@ class AdminBot:
 
     async def _cooperation_action(self, chat_id: int | str,
                                   user: dict[str, Any], data: str) -> None:
-        """Route the cooperation module's buttons for the manager bot."""
+        """Route the cooperation module's buttons for the manager bot.
+
+        The routing itself lives in one place (``cooperation.router``); this
+        method only runs it off the event loop and sends the answer. The owner
+        gets one extra screen — the volunteer report queue — and nothing else.
+        """
         service = getattr(self.app, "cooperation", None)
         if service is None:
             await self.send(chat_id, "⚙️ سیستم همکاری در دسترس نیست.")
-            return
-        if data in {"co:menu", "co:start:welcome"}:
-            text, markup = coop_texts.welcome_view()
-            await self.send(chat_id, text, reply_markup=markup)
-            return
-        if data == "co:guide":
-            text, markup = coop_texts.guide_view(
-                await asyncio.to_thread(service.active_bot_profiles)
-            )
-            await self.send(chat_id, text, reply_markup=markup)
-            return
-        if data == "co:contact":
-            text, markup = coop_texts.contact_view()
-            await self.send(chat_id, text, reply_markup=markup)
-            return
-        user_id = str(user.get("id") or "").strip()
-        if not user_id.isdigit():
-            await self.send(chat_id, "برای ثبت همکاری، ربات را از منوی اصلی باز کن.")
-            return
-        if data == "co:finish":
-            outcome = await asyncio.to_thread(service.finish_flow, user_id)
-            text, markup = coop_texts.finished_view(
-                int(outcome.get("done") or 0), int(outcome.get("released") or 0)
-            )
-            await self.send(chat_id, text, reply_markup=markup)
-            return
-        if data == "co:history":
-            from ..cooperation.service import CooperationError
-
-            try:
-                rows = await asyncio.to_thread(service.helper_history, user_id)
-            except CooperationError as exc:
-                await self.send(chat_id, f"ثبت نشد: {exc}")
-                return
-            text, markup = coop_texts.history_view(rows)
-            await self.send(chat_id, text, reply_markup=markup)
-            return
-        if data.startswith("co:ok:"):
-            await self._cooperation_done(chat_id, user_id, data.rsplit(":", 1)[-1])
-            return
-        if data.startswith("co:reject:"):
-            await self._cooperation_reject(chat_id, user_id, data.rsplit(":", 1)[-1])
-            return
-        if data in {"co:start", "co:next", "co:tasks"}:
-            # The message must show what Telegram shows, not the panel label.
-            try:
-                await asyncio.to_thread(
-                    service.refresh_bot_identity, self.app.cooperation_verifier
-                )
-            except Exception:  # noqa: BLE001 - stale names are better than none
-                log.debug("cooperation bot identity refresh failed", exc_info=True)
-            username = str(user.get("username") or "")
-            full_name = " ".join(
-                part for part in (user.get("first_name"), user.get("last_name")) if part
-            ).strip()
-            try:
-                outcome = await asyncio.to_thread(
-                    service.request_task, user_id,
-                    next_task=data == "co:next",
-                    username=username, full_name=full_name,
-                    actor="helper",
-                )
-            except ValueError as exc:
-                await self.send(chat_id, f"ثبت نشد: {exc}")
-                return
-            await self._cooperation_reply(chat_id, service, outcome)
-            return
-        text, markup = coop_texts.welcome_view()
-        await self.send(chat_id, text, reply_markup=markup)
-
-    async def _cooperation_reply(self, chat_id: int | str, service,
-                                 outcome: dict[str, Any]) -> None:
-        state = str(outcome.get("state") or "")
-        if state == "task":
-            text, markup = coop_texts.task_view(outcome["task"])
-            await self.send(chat_id, text, reply_markup=markup)
-            return
-        if state == "open":
-            text, markup = coop_texts.waiting_view(outcome["task"])
-            await self.send(chat_id, text, reply_markup=markup)
-            return
-        if state == "cooldown":
-            text, markup = coop_texts.cooldown_view(int(outcome.get("seconds") or 3))
-            await self.send(chat_id, text, reply_markup=markup)
-            return
-        if state == "no_bots":
-            text, markup = coop_texts.no_bots_view()
-            await self.send(chat_id, text, reply_markup=markup)
-            return
-        try:
-            stats = await asyncio.to_thread(service.stats)
-        except Exception:  # noqa: BLE001 - the empty view is still useful
-            log.debug("_cooperation_reply: ignored error", exc_info=True)
-            stats = {}
-        text, markup = coop_texts.no_task_view(stats)
-        await self.send(chat_id, text, reply_markup=markup)
-
-    async def _cooperation_reject(self, chat_id: int | str, user_id: str,
-                                  raw_task_id: str) -> None:
-        """The group refuses the bots: drop it for everyone, send the next one."""
-        service = getattr(self.app, "cooperation", None)
-        if service is None:
-            await self.send(chat_id, "⚙️ سیستم همکاری در دسترس نیست.")
-            return
-        try:
-            task_id = int(raw_task_id)
-        except ValueError:
-            await self.send(chat_id, "شناسهٔ وظیفه نامعتبر است.")
-            return
-        try:
-            outcome = await asyncio.to_thread(service.reject_group, user_id, task_id)
-        except (TypeError, ValueError) as exc:
-            await self.send(chat_id, f"ثبت نشد: {exc}")
-            return
-        text, markup = coop_texts.rejected_view(outcome)
-        await self.send(chat_id, text, reply_markup=markup)
-
-    async def _cooperation_done(self, chat_id: int | str, user_id: str,
-                                raw_task_id: str) -> None:
-        service = getattr(self.app, "cooperation", None)
-        if service is None:
-            await self.send(chat_id, "⚙️ سیستم همکاری در دسترس نیست.")
-            return
-        try:
-            task_id = int(raw_task_id)
-        except ValueError:
-            await self.send(chat_id, "شناسهٔ وظیفه نامعتبر است.")
             return
         try:
             outcome = await asyncio.to_thread(
-                service.submit_done, user_id, task_id,
-                verifier=self.app.cooperation_verifier,
+                coop_router.handle, service,
+                user=user, data=data, is_admin=self._allowed(user.get("id")),
             )
-        except ValueError as exc:
-            await self.send(chat_id, f"ثبت نشد: {exc}")
+        except Exception:  # noqa: BLE001 - one bad tap must not kill the bot
+            log.exception("cooperation callback failed")
+            await self.send(chat_id, "⚙️ پردازش این درخواست ممکن نشد؛ دوباره تلاش کن.")
             return
-        text, markup = coop_texts.result_view(outcome)
-        await self.send(chat_id, text, reply_markup=markup)
+        kind = str(outcome.get("kind") or "")
+        if kind == "back":
+            await self.send_home(chat_id)
+            return
+        if kind == "alert":
+            await self.send(chat_id, str(outcome.get("alert") or ""))
+            return
+        await self.send(
+            chat_id, str(outcome.get("text") or ""),
+            reply_markup=outcome.get("markup"),
+        )
 
     async def send_home(self, chat_id: int | str) -> None:
         """Fresh glass menu landing view."""
@@ -1125,6 +1014,15 @@ class AdminBot:
         else:
             await self.send(chat_id, "⛔️ شما در فهرست مدیران نیستید.")
 
+    async def _member(self, user_id: Any, *, refresh: bool = False) -> bool | None:
+        """The channel check is a network call: keep it off the event loop.
+
+        ``MembershipGate.check`` uses ``urllib`` with a timeout, so calling it
+        directly froze every other chat for the length of that timeout when the
+        API was slow (K-093).
+        """
+        return await asyncio.to_thread(self.membership.check, user_id, refresh=refresh)
+
     async def handle_update(self, update: dict[str, Any]) -> None:
         callback = update.get("callback_query")
         if callback:
@@ -1135,12 +1033,12 @@ class AdminBot:
             if chat_id and user_id and not self._allowed(user_id):
                 if data == "join:check":
                     await self._answer(str(callback.get("id") or ""), "")
-                    if self.membership.check(user_id, refresh=True):
+                    if await self._member(user_id, refresh=True):
                         await self.control_panel.start(chat_id, user_id, user=user)
                     else:
                         await self.send(chat_id, GATE_TEXT, reply_markup=GATE_MARKUP)
                     return
-                if self.membership.check(user_id) is False:
+                if await self._member(user_id) is False:
                     await self._answer(str(callback.get("id") or ""), "")
                     await self.send(chat_id, GATE_TEXT, reply_markup=GATE_MARKUP)
                     return
@@ -1167,7 +1065,7 @@ class AdminBot:
             # One gate for every customer entry point: /start, the Help Us
             # flow, receipts and the assistant all sit behind the channel.
             opening = str(message.get("text") or "").strip().startswith("/start")
-            if self.membership.check(user_id, refresh=opening) is False:
+            if await self._member(user_id, refresh=opening) is False:
                 await self.send(chat_id, GATE_TEXT, reply_markup=GATE_MARKUP)
                 return
         if chat_id and user_id and self.hub.expects_photo(user_id):
@@ -1328,8 +1226,24 @@ class AdminBot:
                 )
         elif text.startswith("/"):
             await self._send_menu(chat_id, "دستور ناشناخته. /help را ببینید.")
-        elif not await self._maybe_download(chat_id, text):
-            # No link in the message: the previous behaviour is unchanged.
+        else:
+            # A group waiting for a new identifier: the owner's next plain
+            # message is that identifier. With no fix in progress this returns
+            # None and the normal home screen shows.
+            service = getattr(self.app, "cooperation", None)
+            handled = None
+            if service is not None:
+                try:
+                    handled = await asyncio.to_thread(
+                        coop_router.handle_admin_text, service, str(user_id), text
+                    )
+                except Exception:  # noqa: BLE001 - never lose the home screen
+                    log.exception("cooperation fix text failed")
+            if handled is not None:
+                await self.send(chat_id, handled[0], reply_markup=handled[1])
+                return
+            if await self._maybe_download(chat_id, text):
+                return
             await self.control_panel.admin_home(chat_id)
 
     @staticmethod

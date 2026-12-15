@@ -12,7 +12,7 @@ from .models import Base
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 31
+SCHEMA_VERSION = 34
 SCHEMA_NAME = "initial"
 
 
@@ -215,7 +215,50 @@ MIGRATIONS: list[tuple[int, str, callable]] = [
         "destination_permission_guard",
         lambda conn: _destination_permission_guard(conn),
     ),
+    (
+        32,
+        "membership_engine",
+        lambda conn: _membership_engine(conn),
+    ),
+    (
+        33,
+        "cooperation_reports_and_notifications",
+        lambda conn: _cooperation_reports(conn),
+    ),
+    (
+        34,
+        "membership_audit_logs",
+        lambda conn: _membership_audit_logs(conn),
+    ),
 ]
+
+
+def _membership_audit_logs(conn) -> None:
+    """v34: the membership audit trail (phase 5). Purely additive.
+
+    A separate table, not a column: an audit row is never updated, and the
+    forwarding ``audit_logs`` table serves a different reader. Nothing in
+    ``coop_groups``, ``coop_tasks`` or the matrix changes here.
+    """
+    from ..cooperation import models as coop_models
+
+    coop_models.MembershipAuditLog.__table__.create(conn, checkfirst=True)
+
+
+def _cooperation_reports(conn) -> None:
+    """v33: the volunteer's report queue and the queued notices (phase 3/2.5).
+
+    Purely additive. A report is a claim, not a verdict: nothing here disables
+    a group or changes the membership matrix. ``coop_notifications`` is a
+    delivery queue, so the bot never sends a message from a user's request.
+    """
+    from ..cooperation import models as coop_models
+
+    for model in (
+        coop_models.CooperationReport,
+        coop_models.CooperationNotification,
+    ):
+        model.__table__.create(conn, checkfirst=True)
 
 
 def _destination_permission_guard(conn) -> None:
@@ -232,6 +275,114 @@ def _destination_permission_guard(conn) -> None:
             ("consecutive_failures", "consecutive_failures INTEGER DEFAULT 0"),
             ("blocked_at", "blocked_at DATETIME"),
         ),
+    )
+
+
+def _membership_engine(conn) -> None:
+    """v32: the group x bot matrix, its history and the mission columns.
+
+    Purely additive and idempotent. Existing ``coop_group_bots`` rows are copied
+    into the new canonical table so no earlier verdict is lost; the old table is
+    left in place because the desktop panel and older readers still use it.
+    Nothing in ``destinations``, ``helpers`` or the forwarding queue is touched.
+    """
+    from ..cooperation import models as coop_models
+
+    for model in (
+        coop_models.BotGroupMembership,
+        coop_models.MembershipCheck,
+        coop_models.MembershipEvent,
+    ):
+        model.__table__.create(conn, checkfirst=True)
+
+    _add_columns(
+        conn,
+        "coop_groups",
+        (
+            ("id_kind", "id_kind VARCHAR(16) DEFAULT 'unknown'"),
+            ("priority", "priority INTEGER DEFAULT 0"),
+            ("difficulty", "difficulty INTEGER DEFAULT 1"),
+            ("last_checked_at", "last_checked_at DATETIME"),
+            ("next_check_at", "next_check_at DATETIME"),
+        ),
+    )
+    _add_columns(
+        conn,
+        "coop_bots",
+        (
+            ("token_state", "token_state VARCHAR(16) DEFAULT 'ok'"),
+            ("last_error_code", "last_error_code VARCHAR(64) DEFAULT ''"),
+        ),
+    )
+    _add_columns(
+        conn,
+        "coop_tasks",
+        (
+            ("expires_at", "expires_at DATETIME"),
+            ("completed_at", "completed_at DATETIME"),
+            ("released_at", "released_at DATETIME"),
+            ("release_reason", "release_reason VARCHAR(32) DEFAULT ''"),
+            ("score", "score REAL DEFAULT 0"),
+        ),
+    )
+    conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_coop_groups_due "
+            "ON coop_groups (enabled, next_check_at)"
+        )
+    )
+    conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS ix_coop_tasks_expiry "
+            "ON coop_tasks (status, expires_at)"
+        )
+    )
+    _backfill_id_kind(conn)
+    _copy_legacy_presence(conn)
+
+
+def _backfill_id_kind(conn) -> None:
+    """Fill ``coop_groups.id_kind`` from what the row already holds.
+
+    Only rows with the default are touched, so a re-run never overwrites a
+    kind the owner fixed by hand.
+    """
+    if not _has_table(conn, "coop_groups"):
+        return
+    from ..cooperation.models import id_kind_of
+
+    rows = conn.execute(
+        text("SELECT id, external_id, invite_link FROM coop_groups")
+    ).fetchall()
+    for row in rows:
+        group_id = row[0]
+        kind = id_kind_of(str(row[1] or ""), str(row[2] or ""))
+        conn.execute(
+            text("UPDATE coop_groups SET id_kind = :kind WHERE id = :id"),
+            {"kind": kind, "id": group_id},
+        )
+
+
+def _copy_legacy_presence(conn) -> None:
+    """Copy old ``coop_group_bots`` verdicts into ``bot_group_memberships``.
+
+    A verdict is a fact that already cost Bot API calls, so it is never dropped.
+    ``INSERT OR IGNORE`` keeps a newer row and makes the migration re-runnable.
+    """
+    if not (_has_table(conn, "coop_group_bots")
+            and _has_table(conn, "bot_group_memberships")):
+        return
+    conn.execute(
+        text(
+            "INSERT OR IGNORE INTO bot_group_memberships "
+            "(group_id, bot_id, status, attempt_count, error_code, last_error, "
+            " source, checked_at, last_verified_at, first_seen_missing_at, created_at) "
+            "SELECT group_id, bot_id, "
+            "  CASE WHEN status = 'denied' THEN 'needs_review' ELSE status END, "
+            "  1, '', COALESCE(note, ''), COALESCE(checked_by, ''), "
+            "  checked_at, verified_at, NULL, COALESCE(checked_at, CURRENT_TIMESTAMP) "
+            "FROM coop_group_bots"
+        )
     )
 
 

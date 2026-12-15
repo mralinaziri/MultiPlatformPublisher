@@ -49,7 +49,21 @@ from .core import (
 )
 from .core.ttl import delivery_ttl_hours
 from .customers import CustomerService, PaymentService, PlansService
-from .cooperation import BotMembershipVerifier, CooperationService
+from .cooperation import (
+    BotMembershipVerifier,
+    CooperationHealth,
+    CooperationNotifier,
+    CooperationService,
+)
+from .cooperation.automation import SmartQueue
+from .cooperation.integration import CustomerIntegration
+from .cooperation.reputation import Reputation
+from .cooperation.watch import (
+    MembershipHealthChecker,
+    MembershipReconciler,
+    MembershipRecoveryEngine,
+    MembershipRemovalWatch,
+)
 from .customers.helpers import HelperService
 from .customers.onboarding import OnboardingService
 from .database import (
@@ -320,6 +334,42 @@ class App:
             api_base=config.telegram.api_base,
             proxy_url=resolve_proxy_url(config.telegram.proxy_url),
         )
+        # The matrix asks this verifier for every cell; assigning it here keeps
+        # the service constructible without a network stack (tests do that).
+        self.cooperation.verifier = self.cooperation_verifier
+        # Periodic pass: release expired missions and scan the groups that are
+        # due, so a silent queue never keeps a group locked (phase-0 risk #2).
+        self.cooperation_health = CooperationHealth(
+            self.cooperation, self.cooperation.matrix
+        )
+        # Phase 2.5: notices go through a queue. The sender is the owner bot;
+        # an empty chat id means "every owner id". Nothing is sent from a
+        # volunteer's request: the maintenance loop flushes the queue.
+        self.cooperation_notifier = CooperationNotifier(
+            self.cooperation, self.db, sender=self._send_cooperation_notice
+        )
+        self.cooperation.notifier = self.cooperation_notifier
+        # Phase 5: read-only health pass, reconciliation, recovery and the
+        # optional automatic assignment. None of them starts a Bot API call by
+        # itself: the maintenance loop drives the health pass on its interval.
+        self.cooperation_health_checker = MembershipHealthChecker(
+            self.cooperation, self.cooperation.matrix
+        )
+        self.cooperation_removal = MembershipRemovalWatch(
+            self.cooperation, self.db, notifier=self.cooperation_notifier
+        )
+        self.cooperation_reconciler = MembershipReconciler(
+            self.cooperation, self.db
+        )
+        self.cooperation_recovery = MembershipRecoveryEngine(
+            self.cooperation, self.db, notifier=self.cooperation_notifier
+        )
+        self.cooperation_queue = SmartQueue(self.cooperation, self.db)
+        self.cooperation_reputation = Reputation(self.cooperation, self.db)
+        # Phase 6: one read-only view that proves the line between cooperation
+        # groups and customer groups.
+        self.cooperation_integration = CustomerIntegration(self)
+        self._cooperation_health_last: Any = None
         try:
             self.cooperation.sync_bots()
             self.cooperation.sync_from_helper_pool()
@@ -709,6 +759,35 @@ class App:
                 .all()
             )
             return int(rows[0].id) if len(rows) == 1 else None
+
+    # --------------------------------------------------------- phase 5 tick
+    def _cooperation_phase5_tick(self) -> None:
+        """Periodic health, removal/reconciliation, and optional assignment."""
+        if self.cooperation.emergency_stop_active():
+            return
+        try:
+            interval = int(self.cooperation.setting("health_interval_minutes", 60) or 60)
+        except (TypeError, ValueError):
+            interval = 60
+        now = utcnow()
+        last = self._cooperation_health_last
+        if last is None or (now - last).total_seconds() >= max(5, interval) * 60:
+            self._cooperation_health_last = now
+            try:
+                max_wait = int(self.cooperation.setting("retry_wait_max_seconds", 300) or 300)
+            except (TypeError, ValueError):
+                max_wait = 300
+            summary = self.cooperation_health_checker.run(max_retry_wait=max_wait)
+            log.info(
+                "cooperation health: %s group(s), %s check(s), stopped=%s",
+                summary.get("checked_groups"), summary.get("checks"),
+                summary.get("stopped"),
+            )
+            self.cooperation_removal.handle()
+            self.cooperation_reconciler.reconcile()
+            self.cooperation_recovery.apply()
+        if self.cooperation.auto_reassign_enabled():
+            self.cooperation_queue.assign_due(limit=5)
 
     # --------------------------------------------------------- publish routes
     def _route_default_account(self, platform: str) -> int | None:
@@ -3079,6 +3158,38 @@ class App:
             except Exception:
                 log.exception("automatic review recheck failed")
 
+    def _send_cooperation_notice(self, text: str, telegram_user_id: str = "") -> bool:
+        """Deliver one queued cooperation notice through the owner bot.
+
+        ``notifier.flush`` runs this in a worker thread, so it uses the blocking
+        ``_call`` of the manager bot. An empty ``telegram_user_id`` means "the
+        owner": the notice goes to every owner id. A volunteer can only be
+        reached when they have started this bot; otherwise the row is retried
+        and then marked failed, which the panel shows.
+        """
+        bot = getattr(self, "admin_bot", None)
+        if bot is None:
+            return False
+        target = str(telegram_user_id or "").strip()
+        targets = [int(target)] if target.isdigit() else sorted(bot.admin_ids)
+        delivered = False
+        for chat_id in targets:
+            try:
+                reply = bot._call(
+                    "sendMessage",
+                    {
+                        "chat_id": chat_id,
+                        "text": text[:4096],
+                        "disable_web_page_preview": True,
+                    },
+                )
+            except Exception:  # noqa: BLE001 - one failed notice never stops the rest
+                log.warning("cooperation notice failed for %s", chat_id, exc_info=True)
+                continue
+            if (reply or {}).get("ok"):
+                delivered = True
+        return delivered
+
     async def _maintenance_loop(self) -> None:
         while not self.scheduler._stop.is_set():
             try:
@@ -3101,6 +3212,26 @@ class App:
                     await asyncio.to_thread(self.onboarding.verify_due)
                 except Exception:
                     log.exception("onboarding re-verification failed")
+                # Cooperation: expired missions go back to the queue even when
+                # nobody asks, and due groups are re-checked by the Bot API.
+                try:
+                    await asyncio.to_thread(self.cooperation_health.tick)
+                except Exception:
+                    log.exception("cooperation health tick failed")
+                # Phase 5: on its own interval, one read-only health pass,
+                # then the stored-state reconciliation and the optional
+                # automatic assignment. The emergency stop freezes all three.
+                try:
+                    await asyncio.to_thread(self._cooperation_phase5_tick)
+                except Exception:
+                    log.exception("cooperation phase-5 tick failed")
+                # Cooperation notices: queue the owner's items from the stored
+                # state, then deliver everything that is pending. Never from a
+                # volunteer's request path.
+                try:
+                    await asyncio.to_thread(self.cooperation_notifier.tick)
+                except Exception:
+                    log.exception("cooperation notification tick failed")
                 if report["rolled"]:
                     log.info("rolled %d customer quota periods", report["rolled"])
                 if report["reminders"]:

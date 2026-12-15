@@ -432,14 +432,23 @@ def test_task_view_contains_the_link_and_every_bot(no_cooldown):
     app = no_cooldown
     _bot(app, "bot_r", "900151")
     _bot(app, "bot_s", "900152")
-    _add_group(app, "https://t.me/+InviteCoop")
+    # Phase 2: a group needs a checkable identifier to become a mission. A
+    # public @name plus an invite link is the real shape of the owner's data, so
+    # the task still carries a link while the bots stay verifiable.
+    _add_group(app, "https://t.me/coop_invite_view")
+    group_id = _group_id(app, "@coop_invite_view")
+    app.cooperation.update_group(
+        group_id, invite_link="https://t.me/+InviteCoop", actor="test"
+    )
     outcome = app.cooperation.request_task("8401")
 
     text, markup = coop_texts.task_view(outcome["task"])
     assert "https://t.me/+InviteCoop" in text
     assert "@bot_r" in text and "@bot_s" in text
     buttons = json.dumps(markup, ensure_ascii=False)
-    assert "co:ok:" in buttons and "co:next" in buttons
+    # Phase 3 replaced «وظیفهٔ بعدی» with the explicit «رد کردن مأموریت»
+    # (co:skip:<id>), which does the same release with the task id named.
+    assert "co:ok:" in buttons and "co:skip:" in buttons
 
 
 def test_sub_bot_cooperation_button_starts_the_module(app):
@@ -475,4 +484,4 @@ def test_sub_bot_cooperation_button_starts_the_module(app):
     body = sent[-1]["text"]
     assert "coop_subbot" in body
     assert "@bot_t" in body
-    assert "co:next" in json.dumps(sent[-1]["reply_markup"], ensure_ascii=False)
+    assert "co:skip:" in json.dumps(sent[-1]["reply_markup"], ensure_ascii=False)

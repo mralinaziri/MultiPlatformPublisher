@@ -155,6 +155,9 @@ def test_instagram_story_request_carries_the_staged_public_url(app, source_id, m
                 forward_mode="copy", forward_fallback="review", bot_enabled=False
             ),
             scheduler=SimpleNamespace(permission_cache_seconds=3600),
+            # The destination guard reads this limit; without it every delivery
+            # after a permission answer crashed inside the guard.
+            maintenance=SimpleNamespace(destination_fail_limit=5),
             instagram=InstagramConfig(
                 enabled=True,
                 allow_external_staging_url=True,

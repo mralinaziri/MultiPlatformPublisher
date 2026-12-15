@@ -46,6 +46,254 @@
   بررسی `getChatMember` (هر دو `missing` → همان لینک + دلیل)، بستن با `finish_flow`.
   بیلد/ری‌استارت انجام نشد؛ موتور در حال اجرا کد قبلی را دارد.
 
+## [Unreleased] — ۲۰۲۶-۱۲-۱۴ (فاز ۶ تا ۸)
+
+### Added — فاز ۸: ممیانی نهایی، اسکریپت snapshot و جدول ۱۷ بند
+
+- **چرا:** فاز ۸ نیمه‌کاره بود و ادعاهای پیش‌نویسش با مخزن نمی‌خواند (برنچ اشتباه،
+  اسکریپت ناموجود، schema ۳۴ روی کپی مخزن درست نبود). بدون شاهد اجرایی، هیچ بندی
+  نباید PASS اعلام شود.
+- **چه:** `scripts/phase8/delivery_snapshot.py` (فقط‌خواندنی، `mode=ro`) و گزارش
+  `docs/reports/mpp-phase8-2026-12-13.md` با ۱۷ بند: **۱۲ PASS، ۰ FAIL، ۵ BLOCKED**.
+  تعریف جداسازی اصلاح شد: هم‌پوشانی `coop_groups` با ردیف‌های `helper_pool` عمدی است؛
+  تخلف یعنی گروه همکاری `customer_id` بگیرد.
+- **تست واقعی:** `pytest tests` روی برنچ فاز ۸ → **۱۰۶۳ passed، ۱ skipped، ۸۰۷٫۲۸s،
+  exit 0**؛ ۱۴۳ تست هدفمند همکاری/عضویت → exit 0؛ `ruff check .` → exit 0؛
+  `compileall` → exit 0؛ `scan_secrets --worktree` و `--staged` → clean، exit 0.
+- **اجرا نشد:** اسکن واقعی Bot API، دیدن پنل، فوروارد واقعی (T-106/T-108/T-109/T-114).
+
+### Changed — مهاجرت ۳۱ → ۳۴ روی دیتابیس واقعی، با بکاپ و مقایسهٔ ردیف
+
+- **چرا:** مرکز فرمان روی دیتابیس واقعی عدد نمی‌داد، چون جدول‌های فاز ۲ تا ۵
+  ساخته نشده بودند. مالک اجازه داد، به شرط ترتیب: تست سبز → بکاپ → کپی و
+  مقایسه → اعمال → شمارش دوباره.
+- **ترتیب اجرا:** `pytest tests` بدون `--deselect` → ۱۰۶۳ passed، ۱ skipped،
+  exit 0. `ruff check .` → exit 0. سپس بکاپ
+  `data\backups\mpp-pre-migration-20261214-195012.db`؛ مهاجرت روی کپی با
+  اختلاف فقط در `schema_migrations`؛ سپس روی `mpp.db` واقعی.
+- **نتیجه:** ۶۶ → ۷۲ جدول، ۳۸٫۴۰۳ → ۳۸٫۴۰۶ ردیف، فقط `schema_migrations`
+  عوض شد. هیچ جدول یا ردیفی کم نشد. `unexpected_row_diff: {}`.
+- **رگرسیون فورواردر روی کپی دیتابیس واقعی:** یک تحویل از مسیر واقعی
+  `DeliveryManager` با آداپتور جعلی: `forwarded: 1`، `sent: 0`،
+  `status: published`. هیچ پیامی به تلگرام نرفت.
+- **مرز فاز ۶ روی کپی واقعی:** ۱۳۹ گروه همکاری، ۱۵ در دامنه، ۱۴۲ مقصد،
+  ۰ مقصد متعلق به مشتری، ۰ تخلف، `clean: true`.
+- **سه تست قرمز قدیمی:** ۴۳ تست همان فایل‌ها سبز (exit 0)؛ ریشه‌ها: fixture
+  `maintenance=SimpleNamespace(...)` (رفع در تست)، `openpyxl` (نصب `[excel]`)،
+  و وابستگی ترتیب (در اجرای کامل سبز).
+- **اعمال‌نشده:** هیچ تماس واقعی با تلگرام؛ دیدن پنل در مرورگر؛ روشن‌کردن
+  `auto_reassign` و اسکن دوره‌ای.
+
+## [Unreleased] — ۲۰۲۶-۱۲-۱۴
+
+### Added — فاز ۴ و ۵ روی یک برنچ: صداقت schema، رهگیری اکشن، دستهٔ کوچک اسکن
+
+- **چرا:** سه حلقه باز مانده بود. مرکز فرمان روی دیتابیس schema 31 عدد صفر
+  نشان می‌داد که شبیه «همه‌چیز درست است» بود؛ اکشن‌های پنل در جدول audit رد
+  نمی‌گذاشتند؛ و یک پاس اسکن سلامت کل دامنه را می‌پیمود، پس ساعت‌ها طول می‌کشید.
+- **گیت schema:** `MembershipCommandCenter.schema_state()` نسخه و جدول‌های نو را
+  می‌خواند؛ اگر جدولی نباشد `payload()` پاسخ `available: false` و پیام «دادهٔ این
+  بخش موجود نیست (schema 31)» می‌دهد. UI همین را در `#mccNotice` نشان می‌دهد.
+- **رهگیری:** `membership_action` هر اکشن پنل را — انجام‌شده یا ردشده — با
+  `dashboard:<name>` در `membership_audit_logs` ثبت می‌کند.
+- **گروه تازه:** اکشن `group-add` و فرم «گروه تازه» در صفحهٔ گروه‌ها؛ تجزیه از
+  `import_cooperation_groups`، تکراری رد، بدون تماس تلگرام.
+- **وزن‌های اولویت در Configuration Center:** هفت `w_*` با نوع `float`؛ منفی
+  مجاز (`w_reports`)، مقدار نامتعارف رد.
+- **دستهٔ اسکن:** `health_batch_groups` (پیش‌فرض ۱۰) و ترتیب قدیمی‌ترین بررسی؛
+  `HealthChecker.run` پارامتر `limit` هم گرفت.
+- **تست واقعی:** `pytest tests` بدون `--deselect` → **۱۰۶۳ passed، ۱ skipped،
+  ۲۰۶.۰۶ ثانیه، exit 0**. `ruff check .` → All checks passed. 
+  `scan_secrets.py --worktree` → clean. تست‌های تازه: گیت schema 31، audit اکشن،
+  وزن‌های اولویت، دستهٔ سلامت، مسیر گروه تازه.
+- **اعمال‌نشده:** مهاجرت ۳۲–۳۴ روی دیتابیس واقعی اجرا نشد (T-111) و هیچ تماس
+  واقعی با تلگرام انجام نشد.
+
+## [Unreleased] — ۲۰۲۶-۱۲-۱۳
+
+### Added — فاز ۳ تکمیل شد: منبع زندهٔ عضویت و مسیر اصلاح شناسه گروه
+
+- **چرا:** دو حلقه باز مانده بود. فاز ۲ فقط اسکن دوره‌ای را داشت، چون
+  `ALLOWED_UPDATES` در `getUpdates` شامل `my_chat_member` نبود و آپدیت حتی
+  به کد هم نمی‌رسید. و ۱۲۴ گروه از ۱۳۹ گروه شناسهٔ قابل‌بررسی نداشتند و هیچ
+  مسیری برای درست کردنشان نبود (فقط فهرست).
+- **منبع زندهٔ عضویت:** `ALLOWED_UPDATES` حالا `my_chat_member` را می‌گیرد و
+  `apply_membership_update(app, payload)` در `mpp/collectors/telegram_updates.py`
+  هر آپدیت را به `MembershipMatrix.apply_chat_member` می‌رساند. هر ربات با توکن
+  خودش poll می‌شود، پس منبع همان ربات است. خطای ذخیره فقط لاگ می‌شود و polling
+  متوقف نمی‌شود.
+- **مسیر اصلاح شناسه:** `CooperationService.fix_identifier` با
+  `parse_group_identifier` (`@name` / لینک عمومی / آیدی عددی / لینک دعوت، و
+  رد کردن `t.me/c/…` که عضویتش بررسی‌شدنی نیست)، `set_pending_fix` /
+  `pending_fix` / `clear_pending_fix`؛ در ربات مدیر «🔧 گروه‌های نیازمند اصلاح»
+  (`co:fix`) → `co:fixone:<id>` → پیام سادهٔ بعدی مدیر همان شناسه است
+  (`router.handle_admin_text`). گروه بعد از اصلاح فوراً در اسکن بعدی می‌آید؛
+  لینک دعوت تنهایی گروه را قابل‌مأموریت نمی‌کند و همین را به مدیر می‌گوید.
+- **بستن K-093 (تست هنگام‌کننده):** ریشه با `faulthandler` پیدا شد، نه حدس:
+  `AdminBot.handle_update` برای کاربر غیرمدیر `MembershipGate.check` را مستقیم
+  در حلقهٔ asyncio صدا می‌زد و آن یک `urlopen` واقعی است؛ تست هم گیت شبکه‌ای
+  جعلی نداشت. اکنون گیت با `asyncio.to_thread` اجرا می‌شود (حلقهٔ ربات دیگر
+  بلاک نمی‌شود) و helper تست یک `MembershipGate` جعلی دارد (`_fake_gate`).
+- **تست واقعی (بدون `--deselect`):** `python -m pytest tests -q` →
+  **۱۰۰۷ passed، ۱ skipped، ۷۲۳.۶ ثانیه، exit 0**. `python -m ruff check .` →
+  All checks passed. `scan_secrets.py --worktree` → clean. تست‌های تازه: ۹ تست
+  در `tests/test_coop_bot_flow.py` (صف اصلاح، اصلاح با نام، لینک دعوت تنها،
+  شناسهٔ غلط، لینک خصوصی، دو تست آپدیت زنده) و ۱ تست انتها-به-انتها در
+  `tests/test_admin_bot.py` (پیام مدیر → گروه اصلاح‌شده).
+
+## [Unreleased] — ۲۰۲۶-۱۲-۱۰
+
+### Added — فاز ۶: مرز سخت با حساب مشتری و اتصال خواندنی به فورواردر (۲۰۲۶-۱۲-۱۲)
+
+- **چرا:** هر ۱۳۹ گروه همکاری هم‌زمان در `destinations` با `helper_pool=1` بودند و
+  مسیر انتخاب گروه مشتری هیچ چیزی را از گروه همکاری جدا نمی‌کرد. یعنی یک مشتری
+  می‌توانست گروه همکاری را در سهمیهٔ خود بگیرد و اعتبارش را برای آن خرج کند.
+- **مرز:** `mpp/cooperation/boundary.py` — `is_cooperation_destination` + گزارش
+  `separation_report` (تعداد هر دو طرف و ردیف‌های متخلف، بدون چت‌آیدی).
+- **گارد روی نوشتن:** `select_destinations` گروه همکاری را با `skipped_cooperation`
+  رد می‌کند و `link_destination` خطای روشن می‌دهد؛ گروه محصول مثل قبل لینک می‌شود.
+- **اتصال خواندنی:** `mpp/cooperation/integration.py` (`CustomerIntegration.snapshot`)
+  با مشتری، اشتراک، سهمیه، پیوند همکار↔مشتری، ربات‌ها، خطاها و دو کلید توقف
+  جداگانه؛ ویو تازهٔ `?view=integration` + کارت در پنل کنترل.
+- **قفل جدول‌های قدیمی:** تست سورس + تست شمارش ثابت می‌کند `helpers`/`helper_tasks`
+  نوشته نمی‌شوند.
+- **ماندگاری:** تست بستن و بازکردن دوبارهٔ اپ: تعداد همهٔ جدول‌ها و تنظیم‌ها برابر است.
+- **شاهد روی کپی دیتابیس واقعی:** ۱۳۹ گروه همکاری، ۱۵ در دامنه، ۱۳۹ در استخر،
+  ۰ گروه مشتری، ۰ تخلف (`clean: true`)، ۳ مشتری، ۷ ربات همکاری، ۲ فعال.
+- **تست:** `tests/test_cooperation_integration.py` → **۱۴ passed**؛ نتیجهٔ کامل در
+  `docs/reports/mpp-phase6-2026-12-12.md`.
+
+### Added — فاز ۵: هوش و خودکارسازی موتور عضویت (۲۰۲۶-۱۲-۱۲)
+
+- **چرا:** فاز ۴ فقط نمایش بود؛ صف بدون مالک واحد می‌ماند، رباتِ حذف‌شده کشف
+  نمی‌شد، وضعیت گروه با ماتریس ناهم‌خوان بود و مالک هیچ کلید توقفی نداشت. حالا
+  هر پنج کار از دادهٔ ذخیره‌شده انجام می‌شود و هر کدام dry-run دارد.
+- **دامنهٔ محدود مالک:** `mpp/cooperation/scope.py` — کلید `coop.domain_invite_only`
+  (پیش‌فرض روشن) همهٔ شمارنده‌ها، ماتریس، صف، اسکن و دو پنل فاز ۴ را به گروه‌های
+  دارای لینک دعوت محدود می‌کند؛ بقیه فقط شمرده می‌شوند (`groups_out_of_scope`).
+- **Health Checker / Removal / Reconcile / Recovery:** `mpp/cooperation/watch.py` —
+  ثبت هر پاسخ در `membership_checks` (ربات، چت، وضعیت، زمان، منبع، کد خام، تلاش)،
+  احترام کامل به `retry_after` با سقف، ۹ دستهٔ خطا، توکن نامعتبر ⇒ بدون مأموریت.
+- **صف هوشمند و تخصیص خودکار:** `mpp/cooperation/automation.py` — قفل با
+  `UPDATE ... WHERE assigned_helper_id IS NULL`، انتخاب کم‌بارترین همکار با رعایت
+  سقف، کلید `auto_reassign` (پیش‌فرض خاموش)، توقف فوری، dry-run، Configuration Center.
+- **Reputation و ضدتقلب:** `mpp/cooperation/reputation.py` — امتیاز فقط از نتیجهٔ
+  تأییدشده، ۵ سطح، رتبه، تاریخچه، پرچم ادعای باطل.
+- **Audit Trail:** جدول تازهٔ `membership_audit_logs` + مهاجرت ۳۴ (`SCHEMA_VERSION=34`).
+- **پنل ۳۰:** `mcc-control` («کنترل و هوش») با کلیدها، اقدام‌ها، رتبه و ممیزی.
+- **اسکریپت اسکن واقعی:** `scripts/cooperation/scan_phase5.py` (کپی با Backup API).
+- **تست:** `pytest tests -q` → ۱۰۵۸ تست جمع‌آوری، ۱۰۵۷ سبز، ۱ شکست زمان‌سنجی
+  نامرتبط (`exit 1`؛ همان تست تنها سبز است)؛ `tests/test_membership_intelligence.py`
+  → **۲۱ passed**؛ `ruff check .` → `All checks passed`؛ `compileall` → `exit 0`؛
+  `scan_secrets --worktree` → clean. جزئیات: `docs/reports/mpp-phase5-2026-12-10.md`.
+- **اسکن واقعی:** ۱۵ گروه × ۷ ربات = ۱۰۵ بررسی روی کپی دیتابیس؛ همه `unknown` با
+  کد خام `URLError` چون پروکسی `127.0.0.1:10808` خاموش بود (K-098).
+
+### Added — فاز ۴: مرکز فرماندهی عضویت در کنسول وب (۲۹ پنل، API واقعی)
+
+- **چرا:** فاز ۲/۳ موتور و ربات را ساخت، ولی مالک نمی‌توانست از کنسول وب ببیند کدام
+  گروه ناقص است، کدام ربات خطا دارد و کدام مأموریت رها شده. حالا همهٔ این‌ها روی دادهٔ
+  واقعی دیتابیس دیده و اداره می‌شود؛ هیچ عدد یا دکمهٔ ساختگی اضافه نشد.
+- **ماژول تازه:** `mpp/membership_center.py` — `MembershipCommandCenter` با هفت نما
+  (`summary`, `bots`, `groups`, `matrix`, `tasks`, `analytics`, `errors`, `helper`) و
+  اکشن‌های مالک. شمارندهٔ «عضویت موردنیاز» از «گروه فعال × ربات فعال» محاسبه می‌شود و
+  «گروه مشکل‌دار» گروهی است که مجموعهٔ ربات‌های تأییدشده‌اش با ربات‌های فعال برابر نیست.
+- **API:** `GET /api/membership?view=...` (با همان توکن کوکی/`X-MPP-Token`) و
+  `POST /api/console/membership-*`. `sections["membership"]` به اسنپ‌شات `/api/console`
+  هم اضافه شد تا KPI ها از اولین رندر درست باشند.
+- **۷ پنل تازه** در `mpp/dashboard_ui.py` (منوی ۱۴): داشبورد عضویت، فهرست ربات‌ها،
+  فهرست گروه‌ها، ماتریس عضویت، مرکز تخصیص، تحلیل همکاری، مرکز خطاها — با همان CSS و RTL؛
+  ۲۲ پنل قبلی دست‌نخورده ماندند (۲۹ پنل).
+- **گیت اجازهٔ تلگرام:** بررسی توکن، تست اتصال و بررسی دستی گروه بدون `allow_telegram`
+  اجرا نمی‌شوند و پاسخ صریح «اجرا نشد — نیاز به اجازهٔ مالک» می‌گیرند.
+- **سرویس:** `owner_release_task` و `owner_reassign` در `mpp/cooperation/service.py`
+  (با Audit و همان قواعد سقف/انقضا) و `BotAdminService.set_label` برای ویرایش نام ربات.
+- **تست:** `pytest tests/test_membership_command_center.py` → **۱۶ passed**؛
+  `pytest tests -q` → **۱۰۳۷ تست، ۰ شکست** (`exit 0`)؛ `ruff check .` → `All checks passed`؛
+  `python -m compileall -q mpp tests` → `exit 0`. نتیجهٔ واقعی در
+  `docs/reports/mpp-phase4-2026-12-10.md`.
+
+### Added — فاز ۲: ماتریس عضویت (گروه × ربات) و توزیع با امتیاز
+
+- **چرا:** در ۱۳۹ گروه واقعی، `coop_group_bots` خالی بود و `coop_groups` فقط یک
+  وضعیت کلی داشت؛ «کدام ربات در کدام گروه هست» هیچ‌جا ثبت نمی‌شد و مأموریت
+  بدون پاسخ واقعی Bot API بسته می‌شد. ۱۲۴ گروه هم شناسهٔ قابل‌بررسی
+  (`@نام` یا `chat_id`) نداشتند و بی‌صدا در صف می‌ماندند.
+- **مهاجرت v32 (`migrations._membership_engine`) — فقط افزودنی:** سه جدول تازهٔ
+  `bot_group_memberships` (منبع حقیقت هر خانه)، `membership_checks` (تاریخ
+  فقط‌افزودنی بررسی‌ها) و `membership_events` (تغییر وضعیت)؛ ستون‌های تازه در
+  `coop_groups` (`id_kind`, `priority`, `difficulty`, `last_checked_at`,
+  `next_check_at`)، `coop_bots` (`token_state`, `last_error_code`) و `coop_tasks`
+  (`expires_at`, `completed_at`, `released_at`, `release_reason`, `score`)؛
+  دو ایندکس. ردیف‌های قدیمی `coop_group_bots` کپی می‌شوند و آن جدول برای پنل
+  دسکتاپ دست‌نخورده می‌ماند. `destinations`، `helpers` و `helper_tasks` هیچ
+  تغییری نمی‌گیرند.
+- **`id_kind`:** `id_kind_of(external_id, invite_link)` هر گروه را به
+  `username` / `chat_id` / `invite` / `unknown` تقسیم می‌کند. فقط دو حالت اول
+  مأموریت می‌گیرند؛ بقیه در «نیازمند اصلاح» می‌آیند تا مالک شناسه را درست کند
+  (روی کپی دیتابیس واقعی: ۱۵ `chat_id`، ۱۲۴ `unknown`).
+- **موتور:** `mpp/cooperation/matrix.py` — `scan_group`/`scan_due` هر خانه را با
+  `BotMembershipVerifier.verify_bot` (Bot API، توکن همان ربات) می‌سنجد، تاریخچه
+  می‌نویسد، رویداد تغییر می‌سازد و به `coop_group_bots` آینه می‌کند.
+  `mpp/cooperation/recovery.py` پاسخ خام را به تصمیم تبدیل می‌کند
+  (`bot_removed`, `missing`, `flood_wait`, `token_invalid`, `no_rights`,`unknown`).
+- **`getChat` و `my_chat_member`:** `BotMembershipVerifier.check_chat` پیش از بررسی
+  هر خانه یک‌بار خودِ چت را می‌پرسد، تا «گروه حذف شده» و «دسترسی کافی نیست» از
+  «ربات نیست» جدا شوند (`recovery.classify_chat`)؛ خطای شبکه با کد `network`
+  ثبت می‌شود و دلیل `api_unavailable` می‌گیرد، بدون نوشتن هیچ حکم. آپدیت
+  `my_chat_member` با `MembershipMatrix.apply_chat_member` مستقیم در ماتریس نوشته
+  می‌شود (ربات حذف‌شده = `bot_removed` + رویداد). **منبع آپدیت هنوز وصل نیست**؛
+  وب‌هوک فاز ۳ باید آن را صدا بزند و تا آن روز اسکن دوره‌ای پشتیبان است.
+- **توزیع:** `mpp/cooperation/distribution.py` امتیاز گروه را از تعداد ربات
+  غایب، اولویت مالک، کهنگی بررسی، سختی و انتظار می‌سازد (وزن‌ها از تنظیمات)؛
+  `_free_group_ids` جای `ORDER BY RANDOM()` را گرفت. سقف‌های
+  `max_open_tasks_per_helper`/`max_daily_tasks` (۰ = بی‌سقف) هم روی مسیر
+  تحویل مأموریت بعدی اعمال می‌شوند.
+- **آزادسازی خودکار:** `release_expired` زودترینِ `expires_at`/`deadline_at` را
+  می‌گیرد و `CooperationHealth.tick` در `_maintenance_loop` (کنار
+  `onboarding.verify_due`) مأموریت منقضی را برمی‌گرداند و گروه‌های سررسیده را
+  اسکن می‌کند؛ مأموریت کسی که پاسخ نمی‌دهد گروه را قفل نمی‌کند.
+- **تست واقعی:** `python -m pytest tests -q --deselect
+  "tests/test_admin_bot.py::test_verified_five_hands_out_the_next_five_and_then_the_code"`
+  → ۹۷۹ passed، ۱ skipped (سطح فایل)، ۱ deselected، ۶۹۰ ثانیه، exit 0.
+  `python -m ruff check .` → All checks passed.
+  مهاجرت روی کپی دیتابیس واقعی: `31 -> 32`، اجرای دوم بی‌اثر، شمارش‌ها یکسان.
+  تست استثناشده از قبل روی برنچ پایه هم بدون شبکه هنگ می‌کند (K-093)، پس با
+  فاز ۲ مرتبط نیست و در همین تغییر رفع نشد.
+### Added — فاز ۳: منوی همکاری در ربات، پنج دکمهٔ مأموریت، گزارش همکار و صف اعلان (فاز ۲.۵)
+
+- **چرا:** فاز ۲ ماتریس و توزیع را ساخت، اما داوطلب فقط «انجام شد» و «وظیفهٔ بعدی»
+  داشت: پیشرفت، لینک پروفایل ربات، سه گزارش واقعی، وضعیت خود، رتبه و اعلان بیرون از
+  چت نبود. گزینهٔ «قبول نمی‌کند» در working tree گروه را حذف می‌کرد که خلاف تصمیم
+  مالک است (گزارش کاربر گروه را دائمی غیرفعال نمی‌کند).
+- **مسیریاب مشترک:** `mpp/cooperation/router.py` — یک تابع `handle` که ربات مدیر و
+  همهٔ زیرربات‌ها صدا می‌زنند؛ هر دکمه یک متد سرویس دارد و هیچ دکمهٔ بی‌بک‌اند نیست.
+- **سرویس‌های تازه:** `report_issue` (سه دلیل: `refuses_bots`/`bad_link`/`admin_denied`)،
+  `skip_task`، `decide_report`، `report_rows`، `helper_status`، `leaderboard`.
+  گزارش، گروه را `needs_review` می‌کند و **هرگز غیرفعالش نمی‌کند**؛ مأموریت با
+  `release_reason='reported'` بسته می‌شود تا همکار فوراً آزاد شود (سقف باز‌بودن
+  مأموریت‌ها مانعش نشود). تنها گزارش، تأیید عضویت نیست: ماتریس فقط با Bot API نوشته
+  می‌شود.
+- **رابط ربات:** منوی شش‌گزینه‌ای + بازگشت + «ارتباط با مدیریت» (سازگار با تست‌های
+  موجود)، پیشرفت «X از Y ربات تأیید شد»، دکمهٔ لینک هر ربات، پنج دکمهٔ مأموریت
+  (`co:ok`, `co:reject`, `co:badlink`, `co:denied`, `co:skip`) و صفحهٔ گزارش مدیر
+  (`co:reports`, `co:accept:<id>`, `co:dismiss:<id>`). `co:next` قدیمی هنوز پذیرفته
+  می‌شود تا دکمه‌های کهنهٔ داخل چت‌ها کار کنند.
+- **اعلان صف‌شده (فاز ۲.۵):** `mpp/cooperation/notify.py` + جدول `coop_notifications`
+  با `dedupe_key` یکتا. فرستنده فقط از `App._maintenance_loop` (`notifier.tick`)
+  اجرا می‌شود، نه از مسیر درخواست کاربر. اعلان مدیر: گزارش باز، توکن نامعتبر،
+  مأموریت معطل، حذف ربات از گروه. اعلان همکار: انقضا، تأیید دستی مدیر، تصمیم گزارش.
+  سوئیچ‌ها: `coop.notify_enabled` و `coop.notify_admin` (خاموش = ردیف `skipped`).
+- **داده:** مهاجرت **v33** (`coop_reports`, `coop_notifications`)، فقط افزودنی؛
+  `SCHEMA_VERSION` ۳۲ → ۳۳. دیتابیس واقعی مالک هنوز ۳۱ است؛ اولین اجرای نسخهٔ تازه
+  مهاجرت ۳۲ و ۳۳ را اعمال می‌کند (پیش از آن بکاپ خودکار).
+- **تست:** `tests/test_coop_bot_flow.py` — **۱۸ تست** (هر دکمه، هر سه گزارش، ضدتکرار،
+  تصمیم مدیر، آزادشدن همکار، اعلان صف، خاموش‌کردن، زیرربات). دو تست فاز ۲ که
+  `co:next` را در کیبورد مأموریت می‌خواستند به `co:skip:` به‌روز شدند (همان رفتار،
+  با شناسهٔ مأموریت در callback).
+- **نتیجهٔ واقعی:** `pytest tests` → **۱۰۲۱ passed**، ۰ failed، ۰ error، ۲۷۱ ثانیه،
+  exit 0؛ `ruff check .` → exit 0؛ `scan_secrets.py --worktree` → clean، exit 0.
+
 ## [Unreleased] — ۲۰۲۶-۱۲-۰۹
 
 ### Added — ریشهٔ پر شدن صف: مقصد مرده بعد از ۵ خطای دسترسی از چرخهٔ ارسال کنار می‌رود
