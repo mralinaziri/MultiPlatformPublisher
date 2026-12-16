@@ -52,6 +52,9 @@ logs/
 archive/
 _pre_fix_snapshot_*/
 screenshots/
+# UI review shots show real customer/group data from the live database; they
+# stay on disk for the owner and are never committed.
+docs/reports/shots/
 groups.html
 all-groups.txt
 access-*.txt

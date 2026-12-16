@@ -175,10 +175,10 @@ main{flex:1;overflow:auto;padding:18px 20px 28px}
 .kpis{grid-template-columns:repeat(auto-fit,minmax(158px,1fr))}
 .kpi{
   border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);
-  padding:11px 12px;box-shadow:var(--shadow);
+  padding:11px 12px;box-shadow:var(--shadow);min-width:0;
 }
 .kpi span{font-size:11px;color:var(--muted)}
-.kpi b{display:block;font-size:22px;line-height:30px;margin-top:4px;font-family:var(--mono);font-weight:700;color:var(--text);font-variant-numeric:tabular-nums}
+.kpi b{display:block;font-size:22px;line-height:30px;margin-top:4px;font-family:var(--mono);font-weight:700;color:var(--text);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .kpi.ok b{color:var(--ok)}
 .kpi.warn b{color:var(--warn)}
 .kpi.bad b{color:var(--bad)}
@@ -251,14 +251,14 @@ input[type=checkbox]{width:auto;accent-color:var(--accent)}
 .note{font-size:10.5px;color:var(--muted);line-height:1.8}
 .hint{font-size:10.5px;color:var(--muted);margin-top:6px;line-height:1.8}
 .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
-.kv div{background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-sm);padding:8px}
+.kv div{background:var(--bg);border:1px solid var(--line);border-radius:var(--radius-sm);padding:8px;min-width:0;overflow-wrap:anywhere}
 .kv span{display:block;font-size:10px;color:var(--muted)}
 .kv b{font-family:var(--mono);font-size:12px;word-break:break-word;color:var(--text)}
 .stream{
   display:flex;flex-direction:column;gap:3px;max-height:280px;overflow:auto;
   font-family:var(--mono);font-size:10.5px;direction:ltr;
 }
-.stream div{padding:4px 7px;border-radius:6px;background:var(--bg);border:1px solid var(--line-soft);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stream div{flex:0 0 auto;padding:4px 7px;border-radius:6px;background:var(--bg);border:1px solid var(--line-soft);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stream div.ok{color:var(--ok-text);background:var(--ok-bg);border-color:#A7F3D0}
 .stream div.bad{color:var(--bad-text);background:var(--bad-bg);border-color:#FECACA}
 .stream div.warn{color:var(--warn-text);background:var(--warn-bg);border-color:#FDE68A}
