@@ -150,6 +150,30 @@ def test_exam_helper_sits_on_the_fourth_row_and_opens_the_stored_link(app):
     assert "https://t.me/emtehanyar_bot" in recorder.markup_text(CUSTOMER_ID)
 
 
+def test_exam_url_is_checked_before_it_is_saved(app):
+    """A dead address is refused at the admin door; a real one is stored."""
+    import pytest
+
+    bot, recorder = _bot(app)
+    asyncio.run(bot.hub.handle_callback(_callback("hub:adm:c:exam_url", ADMIN_ID)))
+    for bad in ("https://", "ftp://example.com", "سلام"):
+        asyncio.run(bot.hub.handle_text(ADMIN_ID, ADMIN_ID, bad))
+        assert app.hub.get("exam_url") == ""
+        assert "ثبت نشد:" in recorder.texts[-1]
+
+    # A full address, t.me/name and a bare @username are all accepted.
+    for good in (
+        ("https://exam.example.com/start", "https://exam.example.com/start"),
+        ("t.me/emtehanyar_bot", "https://t.me/emtehanyar_bot"),
+        ("@emtehanyar_bot", "https://t.me/emtehanyar_bot"),
+    ):
+        app.hub.set_content("exam_url", good[0], actor="owner:1")
+        asyncio.run(bot.hub.handle_callback(_callback("hub:exam", CUSTOMER_ID)))
+        assert good[1] in recorder.markup_text(CUSTOMER_ID)
+    with pytest.raises(ValueError):
+        app.hub.set_content("exam_url", "not a link", actor="owner:1")
+
+
 # ------------------------------------------------- 2) a second /start
 
 

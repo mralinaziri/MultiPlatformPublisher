@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import time
+import urllib.parse
 from typing import Any
 
 from .service import (
@@ -208,7 +209,7 @@ def external_link(value: Any) -> str:
     candidate = raw
     if candidate.lower().startswith("t.me/"):
         candidate = "https://" + candidate
-    if is_http_url(candidate):
+    if is_http_url(candidate) and urllib.parse.urlsplit(candidate).netloc:
         return candidate
     username = raw.lstrip("@").strip()
     if _USERNAME_RE.match(username):
@@ -2857,7 +2858,10 @@ class HubUI:
         scope = parts[1] if len(parts) > 1 else ""
         if scope == "content" and len(parts) > 2:
             key = parts[2]
-            service.set_content(key, value, actor=f"owner:{user_id}")
+            if not await self._write(
+                chat_id, service.set_content, key, value, actor=f"owner:{user_id}"
+            ):
+                return
             service.clear_draft(user_id)
             await self.show_content_admin(chat_id, None)
             return

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -295,6 +296,34 @@ PRODUCT_DEFAULTS: tuple[dict[str, Any], ...] = (
 )
 
 
+_EXAM_USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{4,31}$")
+
+
+def check_exam_url(value: Any) -> str:
+    """Accept only an address the menu can turn into a real link button.
+
+    Empty is allowed (the screen then explains that no link is set). A full
+    http(s) URL, ``t.me/<name>`` and a bare ``@username`` are all accepted;
+    anything else is refused so the owner never saves a dead link.
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    candidate = "https://" + raw if raw.lower().startswith("t.me/") else raw
+    if candidate.lower().startswith(("http://", "https://")):
+        parts = urllib.parse.urlsplit(candidate)
+        if parts.netloc and not any(ch.isspace() for ch in candidate):
+            return raw
+        raise ValueError(
+            "لینک امتحان یار معتبر نیست؛ یک آدرس https:// یا @username بفرست."
+        )
+    if _EXAM_USERNAME_RE.match(raw.lstrip("@").strip()):
+        return raw
+    raise ValueError(
+        "لینک امتحان یار معتبر نیست؛ یک آدرس https:// یا @username بفرست."
+    )
+
+
 def money(value: int | None) -> str:
     """A grouped number, or a dash for an unset amount."""
     return f"{int(value):,}" if value else "—"
@@ -385,6 +414,8 @@ class HubService:
     def set_content(self, key: str, value: str, *, actor: str = "owner") -> None:
         if key not in CONTENT_DEFAULTS:
             raise ValueError("این کلید محتوا شناخته نشده است")
+        if key == "exam_url":
+            value = check_exam_url(value)
         with self.db.session() as session:
             row = session.get(HubContent, key)
             if row is None:
