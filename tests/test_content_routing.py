@@ -71,6 +71,21 @@ def test_blocked_destination_titles_are_never_routed(app, source_id):
     assert routes == []
 
 
+def test_a_source_channel_is_never_routed_back_to_itself(app, source_id):
+    """A chat that is both source and destination must not forward to itself."""
+    from mpp.database import Destination, Source
+
+    with app.db.session() as session:
+        source = session.get(Source, source_id)
+        destination = session.query(Destination).first()
+        destination.platform = source.platform
+        destination.external_id = source.external_id
+        session.commit()
+
+    routes = app.routing.routes_for(ingest(app, source_id, suffix="self1").message_id)
+    assert routes == []
+
+
 def test_story_flag_does_not_create_a_route(app, source_id):
     """Telegram has no story publishing API: the flag must not emit routes."""
     from mpp.database import Destination

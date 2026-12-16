@@ -79,9 +79,21 @@ class RoutingEngine:
                 .all()
             )
 
+            source = message.source
+            source_ref = source.external_id if source is not None else ""
+            source_platform = source.platform if source is not None else ""
             routes: list[Route] = []
             for destination in destinations:
                 if self._blocked(destination):
+                    continue
+                # A channel that is also a source must never receive a forward
+                # of its own post: that would feed the same post straight back
+                # into the source and loop forever.
+                if (
+                    source_ref
+                    and destination.platform == source_platform
+                    and destination.external_id == source_ref
+                ):
                     continue
                 accepted = self._accepted_sources(destination)
                 if accepted and message.source_id not in accepted:
