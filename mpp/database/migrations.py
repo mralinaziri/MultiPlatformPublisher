@@ -12,7 +12,7 @@ from .models import Base
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 34
+SCHEMA_VERSION = 35
 SCHEMA_NAME = "initial"
 
 
@@ -230,7 +230,52 @@ MIGRATIONS: list[tuple[int, str, callable]] = [
         "membership_audit_logs",
         lambda conn: _membership_audit_logs(conn),
     ),
+    (
+        35,
+        "twelve_month_plans",
+        lambda conn: _twelve_month_plans(conn),
+    ),
 ]
+
+
+def _twelve_month_plans(conn) -> None:
+    """v35: give an existing installation the 12-month tiers. Purely additive.
+
+    ``PlansService.ensure_defaults`` seeds a plan table only when it is empty,
+    so a database created before this catalog never saw the 12-month rows. The
+    owner's edited prices and limits are untouched: only missing codes are added.
+    """
+    if not _has_table(conn, "subscription_plans"):
+        return
+    existing = {
+        str(row[0])
+        for row in conn.execute(text("SELECT code FROM subscription_plans"))
+    }
+    rows = (
+        ("basic-12m", "پایه ۱۲ ماهه", 30, 36_000_000),
+        ("plus-12m", "حرفه‌ای ۱۲ ماهه", 40, 40_000_000),
+        ("pro-12m", "ویژه ۱۲ ماهه", 50, 44_000_000),
+        ("unlimited-12m", "نامحدود ۱۲ ماهه", 0, 54_000_000),
+    )
+    for code, name, group_limit, price in rows:
+        if code in existing:
+            continue
+        conn.execute(
+            text(
+                "INSERT INTO subscription_plans "
+                "(code, name, group_limit, price_toman, active, note, duration_days, "
+                "created_at, updated_at) "
+                "VALUES (:code, :name, :limit, :price, 1, :note, 365, "
+                "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            ),
+            {
+                "code": code,
+                "name": name,
+                "limit": group_limit,
+                "price": price,
+                "note": "پلن پیش‌فرض؛ از پنل قابل ویرایش است",
+            },
+        )
 
 
 def _membership_audit_logs(conn) -> None:

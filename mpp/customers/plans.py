@@ -39,6 +39,10 @@ DEFAULT_PLANS: tuple[tuple[str, str, int, int], ...] = (
     ("plus-6m", "حرفه‌ای ۶ ماهه", 40, 180),
     ("pro-6m", "ویژه ۶ ماهه", 50, 180),
     ("unlimited-6m", "نامحدود ۶ ماهه", 0, 180),
+    ("basic-12m", "پایه ۱۲ ماهه", 30, 365),
+    ("plus-12m", "حرفه‌ای ۱۲ ماهه", 40, 365),
+    ("pro-12m", "ویژه ۱۲ ماهه", 50, 365),
+    ("unlimited-12m", "نامحدود ۱۲ ماهه", 0, 365),
 )
 
 # Seeded prices (Toman) for those defaults; the owner edits them in the panel/bot.
@@ -55,6 +59,12 @@ DEFAULT_PRICES_TOMAN: dict[str, int] = {
     "plus-6m": 20_000_000,
     "pro-6m": 22_000_000,
     "unlimited-6m": 27_000_000,
+    # 12-month rows are twice the 6-month price: one year at the 6-month rate.
+    # The owner edits them from the panel; they are not a discount surprise.
+    "basic-12m": 36_000_000,
+    "plus-12m": 40_000_000,
+    "pro-12m": 44_000_000,
+    "unlimited-12m": 54_000_000,
 }
 
 # The prices the tiers were seeded with before the multi-month catalog.

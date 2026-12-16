@@ -433,3 +433,44 @@ def test_overview_returns_persian_plan_name_and_status(app):
     assert "plan_name_fa" not in row
     for item in app.customers.list_customers() + [app.customers.get_customer(row["customer_id"])]:
         assert item["plan_name"] == "نامحدود"
+
+
+def test_the_catalog_has_one_three_six_and_twelve_month_tiers(app):
+    plans = {plan["code"]: plan for plan in app.plans.list_plans()}
+    for code in ("basic-12m", "plus-12m", "pro-12m", "unlimited-12m"):
+        assert code in plans, code
+        assert plans[code]["duration_days"] == 365
+        assert plans[code]["active"] is True
+    assert plans["basic-12m"]["group_limit"] == 30
+    assert plans["unlimited-12m"]["group_limit"] == 0
+    assert plans["basic-12m"]["price_toman"] == 36_000_000
+    # The older durations stay untouched.
+    assert plans["basic"]["duration_days"] == 30
+    assert plans["basic-3m"]["duration_days"] == 90
+    assert plans["basic-6m"]["duration_days"] == 180
+
+
+def test_migration_adds_missing_twelve_month_tiers_without_touching_others(tmp_path):
+    from sqlalchemy import text
+
+    from mpp.database import Database
+    from mpp.database.migrations import _twelve_month_plans, initialize
+
+    database = Database(f"sqlite:///{(tmp_path / 'plans.db').as_posix()}")
+    initialize(database.engine)
+    with database.engine.begin() as conn:
+        conn.execute(text("DELETE FROM subscription_plans WHERE code LIKE '%-12m'"))
+        conn.execute(
+            text("UPDATE subscription_plans SET price_toman = 12345 WHERE code = 'basic'")
+        )
+        _twelve_month_plans(conn)
+        _twelve_month_plans(conn)  # idempotent
+        codes = {
+            row[0]
+            for row in conn.execute(text("SELECT code FROM subscription_plans"))
+        }
+        price = conn.execute(
+            text("SELECT price_toman FROM subscription_plans WHERE code = 'basic'")
+        ).scalar()
+    assert {"basic-12m", "plus-12m", "pro-12m", "unlimited-12m"} <= codes
+    assert price == 12345

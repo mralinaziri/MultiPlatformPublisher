@@ -150,7 +150,7 @@ def test_full_initialize_reaches_the_current_version(tmp_path):
                 text("SELECT name FROM sqlite_master WHERE type='table'")
             ).fetchall()
         }
-    assert int(version) == SCHEMA_VERSION == 34
+    assert int(version) == SCHEMA_VERSION == 35
     assert "bot_group_memberships" in tables
     assert "coop_group_bots" in tables    # legacy table is kept on purpose
     # v33: the volunteer report queue and the queued notices.
