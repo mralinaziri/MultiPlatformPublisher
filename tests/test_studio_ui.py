@@ -383,6 +383,48 @@ def test_logs_and_settings_pages_render(ctx):
     assert settings is not None
 
 
+def test_logs_metrics_accept_float_counters_and_settings_show_install_info(
+    qapp, tmp_path
+):
+    """The console payload sends SQL sums as floats; install info is real."""
+    from mpp import __version__
+    from mpp.database.migrations import SCHEMA_VERSION
+
+    ctx = StudioContext(SimpleNamespace())
+    logs = LogsPage(ctx)
+    snap = _snapshot()
+    snap["console"]["metrics"] = {
+        "message_ingested": 4.0,
+        "scheduler_processed": 210.0,
+    }
+    logs.apply(snap)
+    labels: list[str] = []
+    layout = logs.metrics.layout()
+    for index in range(layout.count()):
+        item = layout.itemAt(index)
+        block = item.layout()
+        if block is None:
+            continue
+        for inner in range(block.count()):
+            widget = block.itemAt(inner).widget()
+            if widget is not None and hasattr(widget, "text"):
+                labels.append(widget.text())
+    assert any(text in {"۴", "4"} for text in labels)
+    assert any(text in {"۲۱۰", "210"} for text in labels)
+
+    app = SimpleNamespace(
+        config=SimpleNamespace(root=tmp_path),
+        db=SimpleNamespace(url="sqlite:///" + str(tmp_path / "data" / "mpp.db")),
+    )
+    settings = SettingsPage(StudioContext(app))
+    snap["console"]["status"]["panels"] = {}
+    settings.apply(snap)
+    assert settings.kv_version.value.text() == __version__
+    assert settings.kv_root.value.text() == str(tmp_path)
+    assert settings.kv_db.value.text().endswith("mpp.db")
+    assert settings.kv_schema.value.text() == str(SCHEMA_VERSION)
+
+
 # ---------------------------------------------------------------------- window
 class _StubApp:
     def __init__(self) -> None:

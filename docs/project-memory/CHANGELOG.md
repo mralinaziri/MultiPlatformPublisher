@@ -7,6 +7,30 @@
 
 ## [Unreleased] — ۲۰۲۶-۱۲-۱۶
 
+### Fixed — دو نمایش درست در MPP Studio و ثبت نتیجهٔ اسکن پلن ۵
+
+- **چرا:** در بازبینی چشمی Studio کارت «متریک‌ها» خالی بود (پیلود جمع‌های SQL را اعشاری می‌فرستد و
+  صفحه فقط `int` را می‌پذیرفت) و «اطلاعات نصب» همه «—» و «نسخه: MOCK» نشان می‌داد چون
+  `App`/`Database` صفت `root`/`path` ندارند.
+- **کد:** `mpp/studio/pages.py` پذیرش `int|float` در متریک‌ها، نسخه از `mpp.__version__`،
+  مسیر نصب از `config.root`، مسیر دیتابیس از `db.url`، schema از پنل یا `SCHEMA_VERSION`،
+  و برچسب فارسی برای `delivery_attempts`/`delivery_published`.
+- **تست:** تست تازه در `tests/test_studio_ui.py`؛ `pytest tests/test_studio_ui.py -q -rA`
+  → **۳۱ passed، exit 0**؛ `ruff check mpp/studio/pages.py tests/test_studio_ui.py` پاک.
+- **اسکن پلن ۵:** `scripts/cooperation/scan_phase5.py` روی کپی، ۱۵ گروه قابل‌اسکن از ۱۳۹ گروه
+  (۱۲۴ گروه لینک دعوت ندارند)، ۷ ربات، ۱۰۵ بررسی، همه `missing`، بدون FloodWait/خطا؛
+  ۱۰۵ ردیف `phase5-live` و audit در دیتابیس زنده ثبت شد؛ `integrity_check=ok`.
+
+### Fixed — جلوگیری از فوروارد شدن پست کانال مبدأ به خودش
+
+- **چرا:** مالک کانال مبدأ را به‌عنوان مقصد هم ثبت کرد تا ارسال از ربات تأیید شود؛ اگر همان
+  کانال در چرخهٔ مقصدهای فعال بماند، هر پست آن دوباره به خودش فوروارد می‌شود و حلقه می‌سازد.
+- **کد:** `mpp/core/routing_engine.py` در مسیر قدیمی (بدون Route) مقصدی را که پلتفرم و
+  `external_id` آن با خود مبدأ یکی است کنار می‌گذارد.
+- **تست:** `tests/test_content_routing.py::test_a_source_channel_is_never_routed_back_to_itself`؛
+  `pytest tests/test_content_routing.py tests/test_routing_limit.py tests/test_publish_routes.py -q`
+  → **۲۲ passed**؛ `ruff check .` سبز.
+
 ### Fixed — پایداری همگام‌سازی ابر، گزارش مالک و نویز لاگ
 
 - **چرا:** لاگ موتور ۲۱۵۰ خطای `CloudClientError: /engine/sync unreachable` داشت چون پس از هر شکست

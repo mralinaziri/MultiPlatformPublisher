@@ -51,8 +51,17 @@ def _metric_total(metrics: dict[str, Any]) -> int:
     return sum(
         int(value)
         for value in (metrics or {}).values()
-        if isinstance(value, int) and not isinstance(value, bool)
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
     )
+
+
+def _int_metrics(metrics: dict[str, Any]) -> list[tuple[str, int]]:
+    """Numeric metric counters; the payload sends floats for SQL sums."""
+    return [
+        (str(key), int(value))
+        for key, value in (metrics or {}).items()
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    ]
 
 
 class BasePage(QWidget):
@@ -222,8 +231,7 @@ class OverviewPage(BasePage):
         self.pipeline_metrics.set_value("نامشخص", fa_int(queue.get("unknown_result", 0)))
 
         ordered = sorted(
-            ((key, int(value)) for key, value in metrics.items()
-             if isinstance(value, int) and not isinstance(value, bool)),
+            _int_metrics(metrics),
             key=lambda item: item[1],
             reverse=True,
         )[:8]
@@ -1010,11 +1018,11 @@ class LogsPage(BasePage):
     def apply(self, snapshot: dict[str, Any]) -> None:
         super().apply(snapshot)
         console = snapshot.get("console") or {}
-        metrics = {
-            key: value for key, value in (console.get("metrics") or {}).items()
-            if isinstance(value, int) and not isinstance(value, bool)
-        }
-        top = sorted(metrics.items(), key=lambda item: item[1], reverse=True)[:6]
+        top = sorted(
+            _int_metrics(console.get("metrics") or {}),
+            key=lambda item: item[1],
+            reverse=True,
+        )[:6]
 
         layout = self.metrics.layout()
         while layout.count():
@@ -1054,6 +1062,8 @@ _METRIC_FA = {
     "message_ingested": "پیام دریافتی",
     "job_enqueued": "کار ایجادشده",
     "delivery_enqueued": "تحویل در صف",
+    "delivery_attempts": "تلاش تحویل",
+    "delivery_published": "تحویل موفق",
     "scheduler_processed": "پردازش زمان‌بند",
     "bot_updates_received": "آپدیت ربات",
     "bot_poll_failures": "خطای polling",
@@ -1272,16 +1282,27 @@ class SettingsPage(BasePage):
     def apply(self, snapshot: dict[str, Any]) -> None:
         super().apply(snapshot)
         console = snapshot.get("console") or {}
-        status = console.get("status") or {}
-        self.kv_version.set_value(str(status.get("mode") or "3.0.0").split()[0])
-        root = getattr(self.ctx.app, "root", None) or ""
+        from .. import __version__
+        from ..database.migrations import SCHEMA_VERSION
+
+        self.kv_version.set_value(__version__)
+        config = getattr(self.ctx.app, "config", None)
+        root = getattr(config, "root", None) or getattr(self.ctx.app, "root", None)
         self.kv_root.set_value(str(root or "—"))
         db = getattr(self.ctx.app, "db", None)
-        self.kv_db.set_value(str(getattr(db, "path", None) or "—"))
-        config = getattr(self.ctx.app, "config", None)
-        self.kv_config.set_value(str(getattr(config, "path", None) or "—"))
-        schema = (console.get("status") or {}).get("panels") or {}
-        self.kv_schema.set_value(str(schema.get("schema") or "—"))
+        db_path = getattr(db, "path", None)
+        if not db_path and db is not None:
+            url = str(getattr(db, "url", "") or "")
+            db_path = url[len("sqlite:///"):] if url.startswith("sqlite:///") else url
+        self.kv_db.set_value(str(db_path or "—"))
+        config_path = None
+        if root:
+            candidate = root / "config" / "settings.toml"
+            config_path = candidate if candidate.exists() else None
+        self.kv_config.set_value(str(config_path or getattr(config, "path", None) or "—"))
+        panels = (console.get("status") or {}).get("panels") or {}
+        schema = panels.get("schema") if isinstance(panels, dict) else None
+        self.kv_schema.set_value(str(schema or SCHEMA_VERSION))
 
         prefs = console.get("preferences") or {}
         for key, field in self.brand_fields.items():
