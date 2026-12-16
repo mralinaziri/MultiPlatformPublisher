@@ -5,6 +5,34 @@
 
 ---
 
+## [Unreleased] — ۲۰۲۶-۱۲-۱۶
+
+### Fixed — پایداری همگام‌سازی ابر، گزارش مالک و نویز لاگ
+
+- **چرا:** لاگ موتور ۲۱۵۰ خطای `CloudClientError: /engine/sync unreachable` داشت چون پس از هر شکست
+  زمان تلاش به‌روز نمی‌شد و حلقهٔ ۳ ثانیه‌ای بی‌وقفه دوباره تلاش می‌کرد. گزارش مالک هم
+  «مستقیم» از پروکسی سیستم ویندوز رد می‌شد و با `WinError 10061` شکست می‌خورد.
+- **کد:** `mpp/hybrid/client.py` مسیر جایگزین از پروکسی تنظیم‌شدهٔ تلگرام وقتی مسیر مستقیم
+  شکست بخورد؛ `mpp/hybrid/service.py` شمارندهٔ `sync_failures`، `last_sync_attempt_at`،
+  هشدار حداکثر هر ۱۰ دقیقه، و هشدار وب‌هوک هر ربات حداکثر هر ساعت؛ `mpp/hybrid/engine.py`
+  `_sync_due()` با backoff؛ `mpp/ops/report.py` ارسال مستقیم با `ProxyHandler({})` و ثبت
+  خطای تحویل خلاصهٔ روزانه.
+- **تست:** `pytest` هدفمند (۶ فایل) exit 0؛ `pytest tests` → **۱۱۱۹ passed، exit 0**؛
+  `ruff check .` exit 0؛ سنجش واقعی `GET /health`: مستقیم ۲۰۰ (۳٫۲۴s)، پروکسی ۲۰۰ (۰٫۵۶s).
+
+### Added — پلن‌های ۱۲ ماهه (نیازمندی ۵)
+
+- **چرا:** کاتالوگ فقط ۱/۳/۶ ماه داشت؛ نیازمندی مالک ۱۲ ماه هم می‌خواهد.
+- **کد:** `mpp/customers/plans.py` چهار ردیف ۳۶۵ روزه (`basic-12m`، `plus-12m`، `pro-12m`،
+  `unlimited-12m`) با قیمت پیش‌فرض دو برابر ۶ ماهه (قابل ویرایش در پنل)؛ مهاجرت **v35**
+  `_twelve_month_plans` در `mpp/database/migrations.py` فقط کدهای غایب را به دیتابیس موجود
+  اضافه می‌کند؛ `SCHEMA_VERSION = 35`.
+- **تست:** `tests/test_plans_and_daily_quota.py` دو تست تازه (کاتالوگ و مهاجرت idempotent)؛
+  `tests/test_membership_engine_migration.py` به ۳۵ به‌روز شد.
+- **بیلد و نصب:** `dist/MPP/mpp.exe` تازه (۲۰۲۶-۱۲-۱۶ ۱۵:۵۰، `BUILD_EXIT=0`)؛ با اجازهٔ مالک نصب شد
+  (بکاپ `logs/app-backup-20261216-1600` و دیتابیس `data/backups/mpp-before-v35-20261216.db`)؛
+  موتور با PID 21192 بالا آمد، schema زنده ۳۵ شد، ۱۶ پلن و ۳ مشتری حفظ شدند.
+
 ## [Unreleased] — ۲۰۲۶-۱۲-۱۰
 
 ### Added — دکمهٔ «این گروه ربات را قبول نمی‌کند» و دکمهٔ «افزودن ربات‌ها» در منوی اصلی
