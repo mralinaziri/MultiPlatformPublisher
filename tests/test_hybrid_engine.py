@@ -237,3 +237,46 @@ def test_the_service_is_inert_without_cloud_settings(app):
     status = service.status()
     assert status["enabled"] is False
     assert status["cloud_state"] == "disabled"
+
+
+def test_a_failed_sync_backs_off_instead_of_retrying_every_loop_turn(app):
+    """The 3-second loop must not hammer an unreachable Worker."""
+    service = FakeService(app)
+    engine = HybridEngine(service)
+    service.last_sync_at = 0.0
+    service.last_sync_attempt_at = time.time()
+    service.sync_failures = 3
+    assert engine._sync_due() is False
+    # After the stretched gap (300s interval, 30*2^3 = 240s -> 300s) it is due.
+    service.last_sync_attempt_at = time.time() - 301
+    assert engine._sync_due() is True
+    # A healthy sync returns to the normal interval.
+    service.sync_failures = 0
+    service.last_sync_attempt_at = time.time() - 10
+    assert engine._sync_due() is False
+
+
+def test_sync_failures_are_counted_and_reset_on_success(app, monkeypatch):
+    from mpp.hybrid.client import CloudClientError
+
+    service = HybridService(app)
+    service.enabled = True
+    service.client = FakeClient()
+
+    def boom(_payload):
+        raise CloudClientError("/engine/sync unreachable: getaddrinfo failed")
+
+    service.client.sync = boom
+    for _ in range(3):
+        try:
+            service.sync()
+        except CloudClientError:
+            pass
+    assert service.sync_failures == 3
+    assert service.cloud_state == "offline"
+    assert service.last_sync_attempt_at > 0
+
+    service.client.sync = lambda _payload: {"ok": True, "bots": []}
+    service.sync()
+    assert service.sync_failures == 0
+    assert service.cloud_state == "online"

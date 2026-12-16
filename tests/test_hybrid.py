@@ -151,3 +151,67 @@ def test_an_unknown_job_kind_fails_instead_of_silently_passing():
 def test_ping_is_a_harmless_round_trip():
     state, result = execute(FakeApp(), {"kind": "ping", "payload": {}})
     assert state == "done" and result["pong"] is True
+
+
+# ------------------------------------------------------- cloud route fallback
+
+
+class _FakeResponse:
+    def __init__(self, text: str) -> None:
+        self._text = text
+
+    def read(self) -> bytes:
+        return self._text.encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+
+class _FakeOpener:
+    def __init__(self, outcome) -> None:
+        self.outcome = outcome
+        self.calls = 0
+
+    def open(self, request, timeout=None):
+        self.calls += 1
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome
+
+
+def test_a_dns_failure_retries_the_cloud_call_through_the_proxy():
+    """A filtered DNS must not hide the Worker behind a dead direct route."""
+    import socket
+    import urllib.error
+
+    client = CloudClient("https://hybrid.example", "eng-1", "s3cret")
+    client._direct = _FakeOpener(
+        urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed"))
+    )
+    client._proxy = _FakeOpener(_FakeResponse('{"ok": true, "jobs": []}'))
+    assert client.sync({"bots": []})["ok"] is True
+    assert client.last_route == "proxy"
+    assert client._direct.calls == 1 and client._proxy.calls == 1
+
+
+def test_when_both_routes_fail_the_error_names_both():
+    import socket
+    import urllib.error
+
+    from mpp.hybrid.client import CloudClientError
+
+    client = CloudClient("https://hybrid.example", "eng-1", "s3cret")
+    client._direct = _FakeOpener(
+        urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed"))
+    )
+    client._proxy = _FakeOpener(
+        urllib.error.URLError(OSError(10061, "connection refused"))
+    )
+    with pytest.raises(CloudClientError) as excinfo:
+        client.sync({"bots": []})
+    message = str(excinfo.value)
+    assert "direct:" in message and "proxy:" in message
+    assert "getaddrinfo" in message

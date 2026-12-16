@@ -46,6 +46,7 @@ class CloudClient:
         admin_token: str = "",
         timeout: float = 15.0,
         transport: Transport | None = None,
+        proxy_url: str = "",
     ) -> None:
         self.base_url = (base_url or "").rstrip("/")
         self.engine_id = engine_id
@@ -54,6 +55,23 @@ class CloudClient:
         self.timeout = max(3.0, float(timeout))
         self.transport = transport
         self._direct = direct_opener()
+        # Optional last-resort route. When the machine's DNS cannot resolve the
+        # Worker (filtered network), the same SOCKS listener the Bot API uses
+        # resolves the name itself. Only an explicitly configured proxy is
+        # used here: the Windows system proxy must never shape cloud traffic.
+        self.proxy_url = ""
+        self._proxy: urllib.request.OpenerDirector | None = None
+        self.last_route = "direct"
+        if (proxy_url or "").strip():
+            try:
+                from ..platforms.proxy import build_opener, normalize_proxy_url
+
+                self.proxy_url = normalize_proxy_url(proxy_url)
+                self._proxy = build_opener(self.proxy_url)
+            except Exception:  # noqa: BLE001 - direct stays the normal route
+                log.warning("cloud proxy URL is not usable; cloud calls stay direct")
+                self.proxy_url = ""
+                self._proxy = None
 
     # ---------------------------------------------------------------- transport
 
@@ -69,15 +87,15 @@ class CloudClient:
         try:
             with self._direct.open(request, timeout=self.timeout) as response:
                 raw = response.read().decode("utf-8", "replace")
+            self.last_route = "direct"
         except urllib.error.HTTPError as exc:
+            # The edge answered: a retry through a proxy cannot change that.
             detail = exc.read().decode("utf-8", "replace")[:300]
             raise CloudClientError(
                 f"{path} failed with HTTP {exc.code}: {detail}"
             ) from exc
-        except urllib.error.URLError as exc:
-            raise CloudClientError(f"{path} unreachable: {exc.reason}") from exc
-        except OSError as exc:
-            raise CloudClientError(f"{path} failed: {exc}") from exc
+        except (urllib.error.URLError, OSError) as exc:
+            raw = self._read_via_proxy(request, path, exc)
         try:
             payload = json.loads(raw or "{}")
         except json.JSONDecodeError as exc:
@@ -85,6 +103,33 @@ class CloudClient:
         if not isinstance(payload, dict):
             raise CloudClientError(f"{path} returned an unexpected payload")
         return payload
+
+    def _read_via_proxy(
+        self,
+        request: urllib.request.Request,
+        path: str,
+        direct_error: BaseException,
+    ) -> str:
+        """Retry one failed request through the configured proxy, if any."""
+        direct_reason = getattr(direct_error, "reason", direct_error)
+        if self._proxy is None:
+            raise CloudClientError(f"{path} unreachable: {direct_reason}") from direct_error
+        try:
+            with self._proxy.open(request, timeout=self.timeout) as response:
+                raw = response.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:300]
+            raise CloudClientError(
+                f"{path} failed with HTTP {exc.code}: {detail}"
+            ) from exc
+        except (urllib.error.URLError, OSError) as exc:
+            proxy_reason = getattr(exc, "reason", exc)
+            raise CloudClientError(
+                f"{path} unreachable (direct: {direct_reason}; proxy: {proxy_reason})"
+            ) from exc
+        self.last_route = "proxy"
+        log.info("cloud %s reached through the configured proxy", path)
+        return raw
 
     def _call(self, method: str, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(

@@ -43,6 +43,7 @@ class HybridService:
                 self.config.engine_secret,
                 admin_token=self.config.admin_token,
                 timeout=self.config.request_timeout,
+                proxy_url=self._telegram_proxy_url(),
             )
             if self.enabled
             else None
@@ -50,14 +51,27 @@ class HybridService:
         self._managed: set[int] = self._load_managed() if self.enabled else set()
         self._lock = threading.RLock()
         self.last_sync_at = 0.0
+        # The attempt stamp (success or failure) drives the retry schedule: a
+        # failed sync must not be retried on every three-second loop turn.
+        self.last_sync_attempt_at = 0.0
+        self.sync_failures = 0
+        self._sync_error_logged_at = 0.0
         self.last_heartbeat_at = 0.0
         self.pending_jobs = 0
         self.last_error = ""
         # Keys whose cloud edit still waits for this engine (K-074).
         self._pending_settings: list[str] = []
+        self._webhook_warned: dict[int, float] = {}
         self.cloud_state = "unknown" if self.enabled else "disabled"
         self._engine = HybridEngine(self) if self.enabled else None
         self._started = False
+
+    def _telegram_proxy_url(self) -> str:
+        """The Bot API proxy doubles as the cloud DNS fallback (see CloudClient)."""
+        try:
+            return str(self.app.config.telegram.proxy_url or "")
+        except AttributeError:
+            return ""
 
     # ------------------------------------------------------------------ identity
 
@@ -301,10 +315,26 @@ class HybridService:
             blob = repr(value)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
+    def _log_sync_failure(self, exc: Exception) -> None:
+        """One line per outage, then at most one every ten minutes."""
+        now = time.monotonic()
+        if self.sync_failures == 1 or now - self._sync_error_logged_at >= 600:
+            self._sync_error_logged_at = now
+            log.warning(
+                "cloud sync failed (%s in a row): %s", self.sync_failures, exc
+            )
+        else:
+            log.debug(
+                "cloud sync still failing (%s in a row): %s",
+                self.sync_failures,
+                exc,
+            )
+
     def sync(self) -> dict[str, Any]:
         if not self.enabled or self.client is None:
             return {"ok": False, "reason": "cloud layer is disabled"}
         with self._lock:
+            self.last_sync_attempt_at = time.time()
             customers = self._customers_payload()
             digest = hashlib.sha256(
                 json.dumps(customers, ensure_ascii=False, sort_keys=True).encode("utf-8")
@@ -332,8 +362,11 @@ class HybridService:
             except CloudClientError as exc:
                 self.cloud_state = "offline"
                 self.last_error = str(exc)[:300]
+                self.sync_failures += 1
+                self._log_sync_failure(exc)
                 raise
             self.last_sync_at = time.time()
+            self.sync_failures = 0
             self.cloud_state = "online"
             self.last_error = ""
             pending = sorted(
@@ -414,12 +447,22 @@ class HybridService:
             try:
                 self._call_with_retry(adapter, "setWebhook", fields)
             except Exception as exc:  # noqa: BLE001 - stays on local polling
-                log.warning(
-                    "could not set the webhook for bot #%s (%s); local polling "
-                    "keeps running",
-                    account_id,
-                    exc,
-                )
+                # Every sync retries six webhooks: one warning per bot per hour
+                # keeps the log readable while the tunnel is unavailable.
+                now = time.monotonic()
+                quiet_until = self._webhook_warned.get(account_id, 0.0) + 3600
+                if now >= quiet_until:
+                    self._webhook_warned[account_id] = now
+                    log.warning(
+                        "could not set the webhook for bot #%s (%s); local polling "
+                        "keeps running",
+                        account_id,
+                        exc,
+                    )
+                else:
+                    log.debug(
+                        "webhook for bot #%s still unavailable: %s", account_id, exc
+                    )
                 # Keep a previously managed bot managed: its webhook is still
                 # registered at Telegram, so polling it would steal updates.
                 if account_id in self._managed:

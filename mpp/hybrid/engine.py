@@ -171,7 +171,7 @@ class HybridEngine:
         while not self._stop.is_set():
             busy = False
             try:
-                if time.time() - self.service.last_sync_at > self.cfg.sync_interval_seconds:
+                if self._sync_due():
                     self._schedule_sync()
                 busy = self._drain()
             except Exception:  # noqa: BLE001 - the loop must survive one bad cycle
@@ -195,6 +195,19 @@ class HybridEngine:
         configured = float(getattr(self.cfg, "claim_wait_seconds", 0.0) or 0.0)
         return max(0.0, min(configured, float(self.cfg.request_timeout) - 4.0))
 
+    def _sync_due(self) -> bool:
+        """When to try the cloud again: the interval, stretched by failures."""
+        service = self.service
+        base = max(
+            float(getattr(service, "last_sync_at", 0.0) or 0.0),
+            float(getattr(service, "last_sync_attempt_at", 0.0) or 0.0),
+        )
+        gap = float(self.cfg.sync_interval_seconds)
+        failures = int(getattr(service, "sync_failures", 0) or 0)
+        if failures:
+            gap = min(900.0, max(gap, 30.0 * (2 ** min(failures, 5))))
+        return time.time() - base > gap
+
     def _schedule_sync(self) -> None:
         """Mirror data and re-register webhooks off the update loop.
 
@@ -209,7 +222,9 @@ class HybridEngine:
             try:
                 self.service.sync()
             except Exception:  # noqa: BLE001 - retried on the next interval
-                log.warning("cloud sync failed", exc_info=True)
+                # The service already logged this failure once; a traceback per
+                # attempt is what filled the log with 2000+ CloudClientError lines.
+                log.debug("cloud sync failed", exc_info=True)
             finally:
                 self._syncing = False
 
