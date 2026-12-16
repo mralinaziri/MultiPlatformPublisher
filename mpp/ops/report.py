@@ -12,10 +12,13 @@ state files keep the next attempt honest.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any
+import urllib.parse
 from urllib.parse import urlparse
 
 from .daily_digest import DailyDigest
@@ -77,22 +80,35 @@ class OpsReport:
         return sorted(set(ids))
 
     def _send_direct(self, chat_id: int, text: str) -> bool:
-        """Send without the tunnel: the notice must not need the broken path."""
+        """Send with no tunnel and no system proxy.
+
+        ``urlopen`` silently honours the Windows system proxy; when that proxy
+        is a dead loopback port every "direct" send failed with WinError 10061.
+        A no-proxy opener is the only honest direct path: it works exactly when
+        Telegram itself is reachable.
+        """
         bot = getattr(self.app, "admin_bot", None)
         token = str(getattr(bot, "token", "") or "")
         api_base = str(getattr(bot, "api_base", "") or "https://api.telegram.org")
         if not token:
             return False
-        from ..platforms.telegram_bot import TelegramBotAdapter
-
-        adapter = TelegramBotAdapter(
-            token, api_base, timeout=15, proxy_url="", require_proxy=False
+        body = json.dumps(
+            {
+                "chat_id": chat_id,
+                "text": text[:4096],
+                "disable_web_page_preview": True,
+            }
+        ).encode("utf-8")
+        request = urllib.request.Request(
+            f"{api_base.rstrip('/')}/bot{urllib.parse.quote(token, safe='')}/sendMessage",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
         )
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
-            reply = adapter._request(
-                "sendMessage",
-                {"chat_id": chat_id, "text": text[:4096], "disable_web_page_preview": True},
-            )
+            with opener.open(request, timeout=12) as response:
+                reply = json.loads(response.read().decode("utf-8", "replace") or "{}")
         except Exception as exc:  # noqa: BLE001 - reported, never raised
             self._last_error = str(exc)[:200]
             log.warning("ops report: direct send failed: %s", exc)
@@ -180,6 +196,14 @@ class OpsReport:
                 if await self.notify(text):
                     self.digest.mark_sent()
                     result["digest"] = True
+                    log.info("daily digest sent to the owner")
+                else:
+                    # Silent loss was the bug: the digest looked "done" in the
+                    # docs while the owner never received it.
+                    log.warning(
+                        "daily digest could not be delivered; the next attempt "
+                        "waits 15 minutes"
+                    )
         except Exception as exc:  # noqa: BLE001 - the loop must keep going
             result["error"] = str(exc)[:200]
             log.exception("ops report failed")

@@ -117,3 +117,63 @@ def test_status_shows_the_tunnel_state(app):
 
     report.watch.record_success()
     assert "سالم" in tunnel_line(app)
+
+
+def test_the_direct_owner_send_ignores_the_windows_system_proxy(app, monkeypatch):
+    """A dead system proxy on 8080 must not make the direct path fail."""
+    import mpp.ops.report as report_module
+
+    class _Bot:
+        token = "123:test-token"
+        api_base = "https://api.telegram.org"
+
+    class _Response:
+        def read(self):
+            return b'{"ok": true}'
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+    captured = {}
+
+    class _Opener:
+        def open(self, request, timeout=None):
+            captured["url"] = request.full_url
+            return _Response()
+
+    def fake_build_opener(handler):
+        captured["handler"] = handler
+        return _Opener()
+
+    monkeypatch.setattr(app, "admin_bot", _Bot(), raising=False)
+    monkeypatch.setattr(
+        report_module.urllib.request, "build_opener", fake_build_opener
+    )
+    report = OpsReport(app)
+    assert report._send_direct(7, "سلام") is True
+    assert isinstance(
+        captured["handler"], report_module.urllib.request.ProxyHandler
+    )
+    assert captured["handler"].proxies == {}
+    assert captured["url"].endswith("/sendMessage")
+
+
+def test_a_digest_that_cannot_be_delivered_is_not_marked_sent(app, monkeypatch):
+    from mpp.ops.report import _REPORTS
+
+    _REPORTS.pop(id(app), None)
+    app.config.data_dir.mkdir(parents=True, exist_ok=True)
+    report = OpsReport(app)
+    report.admin_ids = lambda: [1]  # type: ignore[method-assign]
+    report._send_preferred = lambda chat_id, text: False  # type: ignore[method-assign]
+    report.digest = DailyDigest(
+        app, hour=0, tz_minutes=0,
+        state_path=app.config.data_dir / "ops" / "daily-digest.json",
+    )
+    assert report.digest.due() is True
+    result = asyncio.run(report.tick())
+    assert result["digest"] is False
+    assert report.digest.due() is True
