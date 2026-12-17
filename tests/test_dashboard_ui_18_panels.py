@@ -340,25 +340,43 @@ def test_console_snapshot_is_bounded_and_fast(app):
         httpd.server_close()
     assert len(body) < 2 * 1024 * 1024
     assert page_size < 200 * 1024
-    assert sorted(samples)[len(samples) // 2] < 0.5
+    # This is a runaway guard, not a benchmark: the CI machine is shared, and
+    # the deterministic probe test above owns the "never waits for the 1.5s
+    # tunnel probe" contract.
+    assert sorted(samples)[len(samples) // 2] < 2.0
 
 
 def test_console_snapshot_never_waits_for_tunnel_socket_probes(app, monkeypatch):
-    """The 1.5s listener probes run on a worker; the snapshot returns cached state."""
+    """The listener probe runs on a worker; the snapshot returns cached state.
+
+    The probe blocks until the test releases it, so the result does not depend
+    on machine load: a snapshot that waited for the probe could not return
+    before the release event is set.
+    """
+    import threading
+
     import mpp.tunnel.core as tunnel_core
 
-    probes: list[float] = []
+    release = threading.Event()
+    finished = threading.Event()
 
     def slow_probe(*_args, **_kwargs):
-        probes.append(time.perf_counter())
-        time.sleep(0.5)
+        try:
+            release.wait(2.0)
+        finally:
+            finished.set()
         return False
 
     monkeypatch.setattr(tunnel_core, "listener_ready", slow_probe)
-    started = time.perf_counter()
-    payload = _console_payload(app)
-    elapsed = time.perf_counter() - started
-    assert elapsed < 0.25, f"console snapshot blocked on a socket probe for {elapsed:.2f}s"
+    try:
+        started = time.perf_counter()
+        payload = _console_payload(app)
+        elapsed = time.perf_counter() - started
+        still_probing = not finished.is_set()
+    finally:
+        release.set()
+    assert still_probing, "console snapshot waited for the tunnel probe"
+    assert elapsed < 2.0, f"console snapshot blocked on a socket probe for {elapsed:.2f}s"
     assert {"listener", "listener_ready", "ping_ms"} <= set(payload["tunnel"])
     assert payload["tunnel"]["listener_ready"] is False
 

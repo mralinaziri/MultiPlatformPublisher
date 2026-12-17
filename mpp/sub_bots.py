@@ -510,7 +510,9 @@ def plans_view(app) -> tuple[str, dict[str, Any] | None]:
         log.warning("could not read the plans for a sub-bot", exc_info=True)
     rows: list[list[dict[str, Any]]] = []
     if plans:
-        for plan in plans[:12]:
+        # Every active tier is listed, including the 12-month rows added by
+        # migration v35: a fixed 12-row cut hid the newest plans from buyers.
+        for plan in plans:
             duration = duration_label(int(plan.get("duration_days") or 0))
             suffix = f" — {duration}" if duration else ""
             limit = plan.get("group_limit_fa") or "—"

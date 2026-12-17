@@ -79,15 +79,15 @@
 | R-076 | آمار، تاریخچهٔ فعالیت و عدم نمایش لینک/دادهٔ سایر همکاران | `TESTED` | `stats()`، `events()`، `helper_history()` |
 | R-077 | پنل مدیریت فارسی: آمار، فیلتر/جست‌وجو، ویرایش، بازگرداندن، ربات‌ها | `IMPLEMENTED` | `CooperationCenterPage` (باز‌کردن پنل در این محیط تست نشده) |
 
-## و. معماری Always-On (تأییدشده، پیاده‌نشده)
+## و. معماری Always-On (پیاده‌شده و مستقر روی Cloudflare — ۲۰۲۶-۱۲-۱۷)
 
 | شناسه | نیازمندی | وضعیت | یادداشت |
 |---|---|---|---|
-| R-060 | Cloud با خاموش بودن کامپیوتر فعال بماند (وب‌هوک/API/صف) | `PLANNED` | هیچ کد Cloudflare در مخزن نیست |
-| R-061 | عملیات وابسته به Windows در صف ذخیره شود و پس از روشن شدن اجرا شود | `PLANNED` | صف محلی موجود است، صف مشترک نه |
-| R-062 | عملیات تکراری اجرا نشود (idempotency + lease) | `PLANNED` | ADR-004 |
-| R-063 | سلامت موتور با Heartbeat کنترل شود | `PLANNED` | هیچ heartbeat در کد نیست |
+| R-060 | Cloud با خاموش بودن کامپیوتر فعال بماند (وب‌هوک/API/صف) | `VERIFIED` | `cloud/` روی Cloudflare مستقر است (`Worker 138cd1e9…`)؛ وب‌هوک واقعی تلگرام در حالت موتور خواب/stale پاسخ ۲۰۰ گرفت (CURRENT_STATE بخش ۱۳) |
+| R-061 | عملیات وابسته به Windows در صف ذخیره شود و پس از روشن شدن اجرا شود | `VERIFIED` | صف D1 + `claim` موتور؛ جاب `admin_command` در حالت خواب صف شد و پس از روشن شدن موتور `done` شد (CURRENT_STATE بخش ۱۳) |
+| R-062 | عملیات تکراری اجرا نشود (idempotency + lease) | `TESTED` | `processed_cloud_jobs` + `lease_until`؛ تست‌های `tests/test_hybrid*.py` و `cloud/test/*.test.mjs` (۴۵ تست Node) |
+| R-063 | سلامت موتور با Heartbeat کنترل شود | `TESTED` | thread مستقل `hybrid-heartbeat` + `engineState` + `data/engine-alive.json`؛ لاگ موتور و `/health` ابر |
 | R-064 | Session و `api_hash` هرگز به Cloud نرود | ✅ قاعدهٔ ثابت | در ADR-004 قفل شده است |
 
-> **هشدار برای Agentها:** R-060 تا R-063 نباید در README یا گزارش‌ها «پیاده‌شده»
-> معرفی شوند. تنها سند معتبر برای وضعیت، همین جدول و `CURRENT_STATE.md` است.
+> **هشدار برای Agentها:** ادعای وضعیت R-060 تا R-063 فقط با شاهد اجرایی یا تست در
+> `CURRENT_STATE.md` مجاز است؛ تنها سند معتبر برای وضعیت، همین جدول و `CURRENT_STATE.md` است.

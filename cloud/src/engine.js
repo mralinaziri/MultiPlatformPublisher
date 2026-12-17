@@ -240,8 +240,10 @@ export async function sync(request, env) {
   }
   settings.plans = { pending: plansGate.pending, revision: plansGate.revision };
   // A pending panel edit keeps the cloud value until the engine reports the
-  // same content back (K-074).
-  for (const chunk of plansGate.accept ? chunks(plans, 25) : []) {
+  // same content back (K-074). D1 allows at most 100 bound parameters per
+  // query: 7 columns per plan means at most 14 plans in one statement (the
+  // catalog has 16 rows since migration v35).
+  for (const chunk of plansGate.accept ? chunks(plans, D1_PLAN_CHUNK) : []) {
     const values = chunk.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(",");
     const params = [];
     for (const plan of chunk) {
@@ -307,7 +309,8 @@ export async function sync(request, env) {
     const customers = (Array.isArray(body.customers) ? body.customers : []).filter(
       (customer) => String(customer.telegram_user_id || "").trim(),
     );
-    for (const chunk of chunks(customers, 40)) {
+    // 10 columns per customer, so 10 customers keep the statement at 100.
+    for (const chunk of chunks(customers, D1_CUSTOMER_CHUNK)) {
       const values = chunk.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").join(",");
       const params = [];
       for (const customer of chunk) {
@@ -427,9 +430,17 @@ export async function claim(request, env) {
   }
 }
 
+// Cloudflare D1 rejects any statement with more than 100 bound parameters
+// ("too many SQL variables"), which becomes an uncaught Worker exception and
+// HTTP 500 error 1101. Chunk sizes are derived from the column counts.
+const D1_MAX_PARAMS = 100;
+const D1_PLAN_CHUNK = Math.floor(D1_MAX_PARAMS / 7);
+const D1_CUSTOMER_CHUNK = Math.floor(D1_MAX_PARAMS / 10);
+
 function chunks(items, size) {
   const out = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  const width = Math.max(1, Number(size) || 1);
+  for (let i = 0; i < items.length; i += width) out.push(items.slice(i, i + width));
   return out;
 }
 

@@ -13,6 +13,11 @@ class Statement {
   }
 
   bind(...params) {
+    // Real D1 rejects a statement with more than 100 bound parameters; the
+    // harness must fail the same way so a chunking bug cannot pass tests.
+    if (params.length > 100) {
+      throw new Error("D1_ERROR: at most 100 bound parameters per query");
+    }
     return new Statement(this.db, this.sql, params);
   }
 

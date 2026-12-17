@@ -250,20 +250,20 @@ python -m mpp gui
 | امنیت (رمزنگاری، Redaction، CSRF) | ✅ پیاده‌شده |
 | بکاپ رمزنگاری‌شده و بازگردانی | ✅ پیاده‌شده |
 | مرکز برند (هاب) | 🚧 در حال کار |
-| لایهٔ Cloud و Always-On | 🗺️ برنامه‌ریزی‌شده |
+| لایهٔ Cloud و Always-On | ✅ مستقر روی Cloudflare (۲۰۲۶-۱۲-۰۶؛ نسخهٔ Worker `138cd1e9…`) |
 
 > منبع حقیقت وضعیت، [`docs/project-memory/CURRENT_STATE.md`](docs/project-memory/CURRENT_STATE.md) است؛
 > این جدول خلاصهٔ آن است.
 
 ---
 
-## ☁️ لایهٔ Cloud (برنامه‌ریزی‌شده، نه پیاده‌شده)
+## ☁️ لایهٔ Cloud (مستقر روی Cloudflare)
 
-هدف تأییدشده: با خاموش بودن کامپیوتر، دریافت وب‌هوک و درخواست مشتری از دست نرود و
-عملیات وابسته به ویندوز در صف بماند تا پس از روشن شدن اجرا شود.
-
-**هنوز هیچ کد Cloudflare / Worker / Heartbeat در این مخزن نیست.** طرح:
-[`docs/architecture/hybrid-always-on.md`](docs/architecture/hybrid-always-on.md)
+کد Worker در [`cloud/`](cloud/) است و روی `https://mpp-hybrid.alinaziri1381.workers.dev` مستقر است:
+دریافت وب‌هوک Bot API، پاسخ‌های سبک، صف پایدار D1، Heartbeat موتور و Cron بازسازی وب‌هوک.
+عملیات وابسته به ویندوز (ارسال واقعی، رسانه، MTProto و هوش مصنوعی) در صف می‌ماند و پس از
+روشن شدن کامپیوتر اجرا می‌شود. مشخصات: [`docs/architecture/hybrid-always-on.md`](docs/architecture/hybrid-always-on.md)
+و وضعیت واقعی در [`docs/project-memory/CURRENT_STATE.md`](docs/project-memory/CURRENT_STATE.md).
 
 قاعدهٔ ثابت: Session و `api_hash` **هرگز** به Cloud نمی‌روند.
 

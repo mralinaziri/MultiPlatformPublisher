@@ -100,3 +100,48 @@ test("an old database without the migration still accepts the write", async () =
   const gate = await syncGate(env, "plans", "any-hash");
   assert.equal(gate.accept, true);
 });
+
+test("a full 16-plan catalog and multi-customer mirror stay inside D1's parameter limit", async () => {
+  const env = makeEnv();
+  const plans = Array.from({ length: 16 }, (_, index) => ({
+    code: `plan-${index}`,
+    name: `پلن ${index}`,
+    price_toman: 1_000_000 + index,
+    group_limit: 10 + index,
+    duration_days: 30,
+    active: true,
+    sort: index,
+  }));
+  const customers = Array.from({ length: 12 }, (_, index) => ({
+    telegram_user_id: `900000${index}`,
+    code: `C-${index}`,
+    display_name: `مشتری ${index}`,
+    status: "active",
+    balance: 1000,
+    plan_code: "plan-0",
+    group_limit: 10,
+    daily_limit: 50,
+    daily_used: index,
+  }));
+  const response = await worker.fetch(
+    await signedRequest(env, "/engine/sync", {
+      plans,
+      plans_hash: "hash-16-plans",
+      payments: {},
+      payments_hash: "hash-empty-payments",
+      customers,
+      customers_included: true,
+    }),
+    env,
+    makeCtx(),
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  const planCount = await env.MPP_DB.prepare("SELECT COUNT(*) AS n FROM plans").first("n");
+  const customerCount = await env.MPP_DB.prepare(
+    "SELECT COUNT(*) AS n FROM customers",
+  ).first("n");
+  assert.equal(Number(planCount), 16);
+  assert.equal(Number(customerCount), 12);
+});

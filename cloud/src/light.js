@@ -60,7 +60,9 @@ async function plansView(env) {
   if (!plans.length) {
     lines.push("فهرست تعرفه‌ها هنوز تنظیم نشده است؛ با پشتیبانی رسمی هماهنگ کن.");
   }
-  for (const plan of plans.slice(0, 12)) {
+  // Every active tier (16 with the 12-month rows); the old 12-row cut hid the
+  // newest plans from the edge price list.
+  for (const plan of plans) {
     lines.push(`• ${plan.name}`);
     lines.push(`   ظرفیت گروه: ${plan.group_limit || "—"} | ${money(plan.price_toman)}`);
     rows.push([

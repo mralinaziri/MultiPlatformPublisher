@@ -302,6 +302,48 @@ def test_approve_activates_plan_and_sends_onboarding(app):
     assert "customer_payment_activated" in actions
 
 
+def test_twelve_month_plan_can_be_bought_and_renewed(app):
+    from datetime import datetime
+
+    plan = app.plans.get("basic-12m")
+    assert plan is not None
+    assert (plan["price_toman"], plan["group_limit"], plan["duration_days"]) == (
+        36_000_000, 30, 365,
+    )
+    customer = app.payments.ensure_customer(str(CUSTOMER))
+    first = app.payments.create_receipt(
+        int(customer["id"]),
+        "basic-12m",
+        plan["price_toman"],
+        file_id="FILE-12M-1",
+        telegram_user_id=str(CUSTOMER),
+        source_account_id=1,
+    )
+    decided = app.payments.decide(int(first["id"]), approve=True, actor="manager:test")
+    assert decided["receipt"]["status"] == "approved"
+    with app.db.session() as session:
+        row = session.get(Customer, int(customer["id"]))
+        assert row.plan_code == "basic-12m"
+        assert int(row.group_limit) == 30
+        expires_first = row.subscription_expires_at
+    assert expires_first is not None
+    remaining = expires_first - datetime.now(expires_first.tzinfo)
+    assert 364 <= remaining.days <= 365
+
+    second = app.payments.create_receipt(
+        int(customer["id"]),
+        "basic-12m",
+        plan["price_toman"],
+        file_id="FILE-12M-2",
+        telegram_user_id=str(CUSTOMER),
+        source_account_id=1,
+    )
+    app.payments.decide(int(second["id"]), approve=True, actor="manager:test")
+    with app.db.session() as session:
+        expires_second = session.get(Customer, int(customer["id"])).subscription_expires_at
+    assert (expires_second - expires_first).days == 365
+
+
 def test_reject_keeps_customer_pending_and_offers_retry(app):
     bot = _signup_and_pick_plan(app)
     _photo(bot, CUSTOMER, file_id="FILE-1")

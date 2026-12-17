@@ -280,3 +280,81 @@ def test_sync_failures_are_counted_and_reset_on_success(app, monkeypatch):
     service.sync()
     assert service.sync_failures == 0
     assert service.cloud_state == "online"
+
+
+def test_webhook_failures_are_cooled_down_but_a_real_failure_stays_logged(
+    app, monkeypatch
+):
+    """A healthy sync stays quiet; a real setWebhook failure still warns once."""
+    import mpp.hybrid.service as service_module
+
+    class _Log:
+        def __init__(self) -> None:
+            self.messages: list[tuple[str, str]] = []
+
+        def warning(self, message, *args):
+            self.messages.append(("warning", message % args if args else message))
+
+        def info(self, message, *args):
+            self.messages.append(("info", message % args if args else message))
+
+        def debug(self, message, *args):
+            self.messages.append(("debug", message % args if args else message))
+
+        def exception(self, message, *args):
+            self.messages.append(("exception", message % args if args else message))
+
+    fake_log = _Log()
+    monkeypatch.setattr(service_module, "log", fake_log)
+    service = HybridService(app)
+    bots = [
+        {
+            "account_id": 5,
+            "webhook_url": "https://hybrid.test/tg/abc/webhook",
+            "secret_token": "secret",
+            "enabled": True,
+        }
+    ]
+
+    class _Adapter:
+        def call(self, method, fields=None):
+            return {"ok": True}
+
+    monkeypatch.setattr(service, "_adapter", lambda account_id: _Adapter())
+    monkeypatch.setattr(service, "_save_managed", lambda: None)
+
+    def fail(_adapter, _method, _fields):
+        raise RuntimeError("the required local tunnel listener is not reachable")
+
+    monkeypatch.setattr(service, "_call_with_retry", fail)
+    service._apply_webhooks(bots)
+    service._apply_webhooks(bots)
+    warnings = [
+        text for level, text in fake_log.messages
+        if level == "warning" and "could not set the webhook" in text
+    ]
+    assert len(warnings) == 1, "the same failure must not repeat every sync"
+
+    fake_log.messages.clear()
+    monkeypatch.setattr(
+        service, "_call_with_retry", lambda adapter, method, fields: {"ok": True}
+    )
+    service._apply_webhooks(bots)
+    service._apply_webhooks(bots)
+    assert not [
+        text for _level, text in fake_log.messages
+        if "could not set the webhook" in text
+    ]
+    ok_lines = [
+        text for _level, text in fake_log.messages
+        if "answers through the cloud webhook" in text
+    ]
+    assert len(ok_lines) == 1, "a healthy sync must not log a line every five minutes"
+
+    fake_log.messages.clear()
+    monkeypatch.setattr(service, "_call_with_retry", fail)
+    service._apply_webhooks(bots)
+    assert len([
+        text for level, text in fake_log.messages
+        if level == "warning" and "could not set the webhook" in text
+    ]) == 1

@@ -81,6 +81,56 @@ test("sync stores the bot and encrypts its token", async () => {
   assert.ok(!stored.token_enc.includes("123:ABC"));
 });
 
+test("the edge plans list shows every active tier including 12-month plans", async () => {
+  const env = makeEnv();
+  const plans = [
+    "basic", "plus", "pro", "unlimited",
+    "basic-3m", "plus-3m", "pro-3m", "unlimited-3m",
+    "basic-6m", "plus-6m", "pro-6m", "unlimited-6m",
+    "basic-12m", "plus-12m", "pro-12m", "unlimited-12m",
+  ].map((code) => ({
+    code,
+    name: code,
+    price_toman: 36_000_000,
+    group_limit: 30,
+    duration_days: code.endsWith("-12m") ? 365 : 30,
+    active: true,
+  }));
+  const synced = await syncEngine(env, { plans });
+  const bot = synced.bots[0];
+  const telegram = fakeTelegram();
+  try {
+    const ctx = makeCtx();
+    const response = await worker.fetch(
+      await webhookRequest(env, bot.bot_key, bot.secret_token, {
+        update_id: 31,
+        message: {
+          message_id: 5,
+          from: { id: 248157325, first_name: "Ali" },
+          chat: { id: 248157325, type: "private" },
+          text: "/plans",
+        },
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(response.status, 200);
+    await Promise.all(ctx.waits);
+    const sent = telegram.sentTexts();
+    assert.equal(sent.length, 1);
+    const rawMarkup = sent[0].body.reply_markup;
+    const keyboard = typeof rawMarkup === "string" ? JSON.parse(rawMarkup || "{}") : rawMarkup || {};
+    const callbacks = (keyboard.inline_keyboard || [])
+      .flat()
+      .map((cell) => cell.callback_data);
+    assert.ok(callbacks.includes("sb:buy:basic-12m"));
+    assert.ok(callbacks.includes("sb:buy:unlimited-12m"));
+    assert.equal(callbacks.filter((value) => value && value.startsWith("sb:buy:")).length, 16);
+  } finally {
+    telegram.restore();
+  }
+});
+
 test("a delta sync does not rewrite the customer mirror", async () => {
   const env = makeEnv();
   await syncEngine(env);

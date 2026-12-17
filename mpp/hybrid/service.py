@@ -62,6 +62,7 @@ class HybridService:
         # Keys whose cloud edit still waits for this engine (K-074).
         self._pending_settings: list[str] = []
         self._webhook_warned: dict[int, float] = {}
+        self._webhook_ok: set[int] = set()
         self.cloud_state = "unknown" if self.enabled else "disabled"
         self._engine = HybridEngine(self) if self.enabled else None
         self._started = False
@@ -365,6 +366,7 @@ class HybridService:
                 self.sync_failures += 1
                 self._log_sync_failure(exc)
                 raise
+            previous_failures = self.sync_failures
             self.last_sync_at = time.time()
             self.sync_failures = 0
             self.cloud_state = "online"
@@ -380,6 +382,15 @@ class HybridService:
                     "cloud settings waiting for this engine, local write skipped: %s",
                     ", ".join(pending) if pending else "none",
                 )
+            # One line per successful sync makes recovery visible in mpp.log;
+            # a failure storm used to be the only trace the mirror left behind.
+            log.info(
+                "cloud sync ok%s: %s bot(s), %s pending job(s), settings pending: %s",
+                f" after {previous_failures} failure(s)" if previous_failures else "",
+                len(answer.get("bots") or []),
+                answer.get("pending_jobs", 0),
+                ", ".join(pending) if pending else "none",
+            )
             if changed:
                 self._save_customers_digest(digest)
             if self.config.webhook_managed:
@@ -448,10 +459,16 @@ class HybridService:
                 self._call_with_retry(adapter, "setWebhook", fields)
             except Exception as exc:  # noqa: BLE001 - stays on local polling
                 # Every sync retries six webhooks: one warning per bot per hour
-                # keeps the log readable while the tunnel is unavailable.
+                # keeps the log readable while the tunnel is unavailable. A
+                # real failure still produces a warning; the repeated retries
+                # that fail the same way stay at debug level.
+                self._webhook_ok.discard(account_id)
                 now = time.monotonic()
-                quiet_until = self._webhook_warned.get(account_id, 0.0) + 3600
-                if now >= quiet_until:
+                last_warned = self._webhook_warned.get(account_id)
+                # A fresh boot starts monotonic near zero, so "last warning
+                # plus an hour" must not be compared against zero to mean
+                # "already warned": the first real failure must always log.
+                if last_warned is None or now - last_warned >= 3600:
                     self._webhook_warned[account_id] = now
                     log.warning(
                         "could not set the webhook for bot #%s (%s); local polling "
@@ -469,7 +486,12 @@ class HybridService:
                     managed.add(account_id)
                 continue
             managed.add(account_id)
-            log.info("bot #%s answers through the cloud webhook", account_id)
+            # A working sync must not write six lines every five minutes:
+            # announce each bot once per process and again after a recovery.
+            recovered = self._webhook_warned.pop(account_id, None) is not None
+            if recovered or account_id not in self._webhook_ok:
+                self._webhook_ok.add(account_id)
+                log.info("bot #%s answers through the cloud webhook", account_id)
 
         for account_id in sorted(self._managed - managed):
             adapter = self._adapter(account_id)

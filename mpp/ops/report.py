@@ -115,16 +115,21 @@ class OpsReport:
             return False
         return bool((reply or {}).get("ok"))
 
-    def _send_preferred(self, chat_id: int, text: str) -> bool:
-        """Direct first, then the normal bot transport (which uses the tunnel).
+    @staticmethod
+    def _proxy_listener_ready(proxy_url: str) -> bool:
+        """True only when the configured tunnel listener accepts connections."""
+        try:
+            from ..platforms.proxy import listener_ready
 
-        A dead tunnel blocks the direct path only when the network itself is
-        filtered; in that case the proxied bot send is the one that works, and
-        an outage notice that used it is still better than no notice at all.
-        """
-        if self._send_direct(chat_id, text):
-            self._last_error = ""
-            return True
+            parsed = urlparse(proxy_url)
+            host = parsed.hostname or "127.0.0.1"
+            port = int(parsed.port or 0)
+            return bool(port and listener_ready(host, port, timeout=1.0))
+        except Exception:  # noqa: BLE001 - an unusable proxy means "not ready"
+            return False
+
+    def _send_via_bot(self, chat_id: int, text: str) -> bool:
+        """Send through the normal bot transport (the configured proxy)."""
         bot = getattr(self.app, "admin_bot", None)
         if bot is None:
             return False
@@ -151,6 +156,28 @@ class OpsReport:
             log.warning("ops report: proxied send failed: %s", exc)
             return False
         return bool((reply or {}).get("ok"))
+
+    def _send_preferred(self, chat_id: int, text: str) -> bool:
+        """Use the configured proxy first when its listener is healthy.
+
+        On a filtered network the direct route waits for a full timeout and
+        logs a failure every day even though the proxy works. Direct stays the
+        fallback, and the first choice for a tunnel-outage notice when the
+        listener is down.
+        """
+        bot = getattr(self.app, "admin_bot", None)
+        proxy_url = str(getattr(bot, "proxy_url", "") or "") if bot is not None else ""
+        proxy_ready = bool(proxy_url and self._proxy_listener_ready(proxy_url))
+        if proxy_ready and self._send_via_bot(chat_id, text):
+            self._last_error = ""
+            return True
+        if self._send_direct(chat_id, text):
+            self._last_error = ""
+            return True
+        if not proxy_ready and self._send_via_bot(chat_id, text):
+            self._last_error = ""
+            return True
+        return False
 
     async def notify(self, text: str | None) -> bool:
         if not text:

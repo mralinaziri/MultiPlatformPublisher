@@ -161,6 +161,47 @@ def test_the_direct_owner_send_ignores_the_windows_system_proxy(app, monkeypatch
     assert captured["url"].endswith("/sendMessage")
 
 
+def test_preferred_send_uses_the_healthy_proxy_before_direct(app, monkeypatch):
+    """A healthy tunnel means no 12s direct timeout and no failure warning."""
+    class _Bot:
+        proxy_url = "socks5h://127.0.0.1:10808"
+        token = "123:test-token"
+        api_base = "https://api.telegram.org"
+
+    monkeypatch.setattr(app, "admin_bot", _Bot(), raising=False)
+    report = OpsReport(app)
+    calls: list[str] = []
+    monkeypatch.setattr(report, "_proxy_listener_ready", lambda url: True)
+    monkeypatch.setattr(
+        report, "_send_via_bot", lambda chat_id, text: calls.append("proxy") or True
+    )
+    monkeypatch.setattr(
+        report, "_send_direct", lambda chat_id, text: calls.append("direct") or False
+    )
+    assert report._send_preferred(7, "سلام") is True
+    assert calls == ["proxy"]
+
+
+def test_preferred_send_uses_direct_when_the_tunnel_listener_is_down(app, monkeypatch):
+    class _Bot:
+        proxy_url = "socks5h://127.0.0.1:10808"
+        token = "123:test-token"
+        api_base = "https://api.telegram.org"
+
+    monkeypatch.setattr(app, "admin_bot", _Bot(), raising=False)
+    report = OpsReport(app)
+    calls: list[str] = []
+    monkeypatch.setattr(report, "_proxy_listener_ready", lambda url: False)
+    monkeypatch.setattr(
+        report, "_send_via_bot", lambda chat_id, text: calls.append("proxy") or False
+    )
+    monkeypatch.setattr(
+        report, "_send_direct", lambda chat_id, text: calls.append("direct") or True
+    )
+    assert report._send_preferred(7, "سلام") is True
+    assert calls == ["direct"]
+
+
 def test_a_digest_that_cannot_be_delivered_is_not_marked_sent(app, monkeypatch):
     from mpp.ops.report import _REPORTS
 

@@ -116,7 +116,25 @@ def test_every_listed_plan_is_a_buy_button(app):
     ]
     assert buy, text
     assert any(cell["callback_data"] == "sb:buy:basic" for cell in buy)
+    # All 16 active tiers are buyable, including the 12-month rows (v35).
+    for code in ("basic-12m", "plus-12m", "pro-12m", "unlimited-12m"):
+        assert any(cell["callback_data"] == f"sb:buy:{code}" for cell in buy), code
     assert "پشتیبانی" in buttons[-1]["text"]
+
+
+def test_the_twelve_month_plan_button_arms_its_own_price(app):
+    _card_settings(app)
+    call = Recorder()
+    handle_update(
+        _config(), _callback("sb:buy:basic-12m"), call, app=app, account_id=ACCOUNT
+    )
+    body = call.texts()[-1]
+    assert "۱۲ ماهه" in body
+    assert "36,000,000" in body
+    prompt = payment_prompt(ACCOUNT, BUYER)
+    assert prompt is not None and prompt["plan"] == "basic-12m"
+    assert prompt["amount"] == 36_000_000
+    clear_payment(ACCOUNT, BUYER)
 
 
 def test_choosing_a_plan_shows_the_card_and_arms_the_receipt(app):
