@@ -1,0 +1,7 @@
+[Unit]
+Description=MultiPlatformPublisher daily backup (SQLite + config + secrets)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mpp-backup.sh

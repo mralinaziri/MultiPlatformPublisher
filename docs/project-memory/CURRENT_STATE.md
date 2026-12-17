@@ -3,6 +3,8 @@
 **تاریخ ثبت:** ۲۰۲۶-۱۲-۱۷ · **Branch:** `main` · **نسخهٔ پروژه:** `3.0.0`
 **Repository:** `alinaziri1381/MultiPlatformPublisher`
 
+> **۲۰۲۶-۱۲-۱۷ (بستهٔ استقرار لینوکس):** `deploy/linux/` (نصب‌کنندهٔ Debian/Ubuntu، `mpp.service` با ری‌استارت خودکار، تایمر بکاپ روزانهٔ `/var/backups/mpp`، `import-key.py` برای انتقال کلید escrow ویندوز به `MPP_MASTER_KEY` در `.env`، `prepare_settings.py` برای حالت direct/proxy، `check-network.sh`)، `scripts/linux/make_server_bundle.py` برای ساخت بستهٔ انتقال از نصب زنده، و راهنمای `docs/DEPLOY_LINUX_FA.md`. کلید DPAPI ویندوزی روی لینوکس باز نمی‌شود و مسیر رسمی، فایل escrow است. حالت پیش‌فرض سرور direct است (بدون پروکسی 10808) چون سرور خارج از ایران مستقیم به تلگرام و Worker وصل می‌شود؛ حالت proxy فقط برای سرور فیلترشده است. تست: `pytest tests/test_linux_deploy.py -q` → ۶ passed؛ `ruff check .` پاس؛ `bash -n` سه اسکریپت پاس؛ ساخت بستهٔ واقعی از نصب زنده → ۸٫۹MB و بدون `master.key`/`backups`/`logs`/`tests`/`cloud`. **روی سرور واقعی اجرا نشده** چون سرور هنوز در دسترس نیست.
+
 > توجه: GitHub هنگام Push اعلام می‌کند مخزن به
 > `mralinaziri/MultiPlatformPublisher` منتقل شده است. URL فعلی `origin` با
 > redirect کار می‌کند؛ تغییر آن به تصمیم مالک است.

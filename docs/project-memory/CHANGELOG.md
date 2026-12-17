@@ -7,6 +7,16 @@
 
 ## [Unreleased] — ۲۰۲۶-۱۲-۱۷
 
+### Added — بستهٔ استقرار لینوکس و انتقال MPP به سرور
+
+- **چرا:** مالک یک سرور برای همیشه‌آنلاین‌بودن ربات‌ها خریده و می‌خواهد MPP از ویندوز به آن منتقل شود؛ در مخزن هیچ فایل استقرار لینوکسی (Docker/systemd/اسکریپت) وجود نداشت و تنها مسیر موجود ویندوز بود.
+- **فایل‌های تازه:** `deploy/linux/install.sh` (نصب پایتون/وابستگی‌ها، کاربر و سرویس systemd، تایمر بکاپ)، `mpp.service`، `mpp-backup.service`/`.timer` + `backup.sh` (بکاپ روزانهٔ SQLite آنلاین + `.env` + `config` در `/var/backups/mpp`)، `import-key.py` (escrow ویندوز → `MPP_MASTER_KEY` در `.env`)، `prepare_settings.py` (حالت direct یا proxy)، `check-network.sh`، `mpp.env.example`، `scripts/linux/make_server_bundle.py` (ساخت `mpp-server-bundle.tar.gz` از سورس + دیتابیس سازگار + تنظیمات زنده)، راهنمای `docs/DEPLOY_LINUX_FA.md`.
+- **کلید DPAPI:** `data/keys/master.key` ویندوزی روی لینوکس باز نمی‌شود؛ مسیر انتقال: `mpp key-export` روی ویندوز، سپس `import-key.py` روی سرور که کلید را به‌صورت `MPP_MASTER_KEY` در `.env` (۰۶۰۰) می‌گذارد. فایل escrow در بسته نیست.
+- **پروکسی:** حالت پیش‌فرض direct است (سرور خارج از ایران مستقیم به `api.telegram.org` و Worker وصل می‌شود؛ پروکسی ویندوز 10808 نباید تنظیم شود چون fail-closed است). برای سرور فیلترشده حالت `--mode proxy --proxy-url socks5h://127.0.0.1:10808` و تونل محلی روی سرور پشتیبانی شده است. `check-network.sh` این تصمیم را می‌گیرد.
+- **پورت‌ها:** فقط SSH ورودی لازم است؛ داشبورد 8765 فقط روی loopback و از طریق تونل SSH.
+- **تست‌ها:** `bash -n` روی سه اسکریپت پاس؛ `pytest tests/test_linux_deploy.py -q` → **۶ passed**؛ `ruff check .` → پاس؛ `prepare_settings.py` روی کپی `settings.toml` زنده در هر دو حالت direct/proxy خروجی معتبر TOML داد؛ `make_server_bundle.py` روی نصب زنده → بستهٔ ۸٫۹MB با `app/data/mpp.db`، `app/config/settings.toml`، `app/.env`، `engine-id.txt` و بدون `master.key`/`backups`/`logs`/`tests`/`cloud`.
+- **اجرا روی سرور واقعی:** انجام نشده؛ سرور هنوز در دسترس نیست (نیازمند سیستم‌عامل، IP و روش SSH از مالک).
+
 ### Fixed — راهنمای /help، فالبک پیام‌های نامربوط و منوی دستورها
 
 - **چرا:** تست دستی ربات `@alinaziribot` نشان داد `/help` فقط دکمهٔ «پشتیبانی رسمی» می‌دهد و هیچ راهنما یا فهرست دستورها ندارد، و پیام‌های نامربوط (سلام، «Hello 123 😊»، «12345»، متن طولانی) فقط تیتر «🪟 کنترل‌پنل مدیریت کل» را برمی‌گردانند. هم‌چنین برای مالکی که در فهرست مدیران هر ربات هم هست، دستورهای scoped مالک با فهرست فقط‌خواندنی بازنویسی می‌شد.
