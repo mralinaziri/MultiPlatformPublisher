@@ -144,6 +144,50 @@ function menuView(config, menuId) {
   };
 }
 
+const DEFAULT_HELP_COMMANDS = [
+  { command: "start", description: "باز کردن منوی اصلی" },
+  { command: "plans", description: "مشاهدهٔ تعرفه‌ها و خرید اشتراک" },
+  { command: "status", description: "وضعیت حساب و اشتراک" },
+  { command: "help", description: "راهنما و فهرست دستورها" },
+];
+
+// /help used to be only «پشتیبانی رسمی» with a button: a user who asked for
+// help got no guide and no command list. This works for the manager bot (no
+// brand config) and for every sub-bot (its configured commands).
+async function helpView(env, config) {
+  const payments = await paymentsRow(env);
+  const lines = [
+    "📖 راهنمای استفاده و دستورها",
+    "",
+    "این ربات برای مدیریت اشتراک فوروارد تلگرام است.",
+    "",
+    "چطور شروع کنم؟",
+    "۱) از «💎 مشاهده تعرفه‌ها و خرید اشتراک» یکی از پلن‌ها را انتخاب کن و مبلغ را کارت‌به‌کارت واریز کن.",
+    "۲) تصویر رسید را همین‌جا بفرست؛ بعد از تایید مدیر، اشتراک فعال می‌شود.",
+    "۳) توکن دو ربات BotFather را در پنل ثبت کن تا با getMe تایید شوند.",
+    "۴) ربات را در کانال مبدأ و گروه‌های مقصد ادمین کن و کانال و لینک گروه‌ها را اضافه کن.",
+    "۵) وضعیت حساب، سهمیهٔ روزانه و شروع انتشار را از «⚙️ وضعیت حساب و ربات‌های من» ببین.",
+    "",
+    "دستورها:",
+  ];
+  const configured = Array.isArray(config.commands) ? config.commands : [];
+  const commands = configured.length ? configured : DEFAULT_HELP_COMMANDS;
+  for (const item of commands) {
+    const name = String((item && item.command) || "").replace(/^\//, "").trim();
+    const description = String((item && item.description) || "").trim();
+    if (!name) continue;
+    lines.push(description ? `/${name} — ${description}` : `/${name}`);
+  }
+  lines.push("", `پشتیبانی رسمی: ${payments.support_url || SUPPORT_FALLBACK}`);
+  const markup = mainKeyboard(config) || {
+    inline_keyboard: [
+      [{ text: "💎 مشاهده تعرفه‌ها و خرید اشتراک", callback_data: "sb:plans" }],
+      [{ text: "💬 پشتیبانی رسمی", url: payments.support_url || SUPPORT_FALLBACK }],
+    ],
+  };
+  return { text: lines.join("\n"), markup };
+}
+
 async function customerView(env, telegramUserId) {
   const customer = await row(
     env,
@@ -467,10 +511,8 @@ export async function handleTelegramUpdate(env, bot, update, engineOnline) {
     return { handled: true };
   }
   if (command === "/help") {
-    const payments = await paymentsRow(env);
-    await sendText(env, bot, chatId, "💬 پشتیبانی رسمی", {
-      inline_keyboard: [[{ text: "پشتیبانی", url: payments.support_url || SUPPORT_FALLBACK }]],
-    });
+    const view = await helpView(env, config);
+    await sendText(env, bot, chatId, view.text, view.markup);
     return { handled: true };
   }
 

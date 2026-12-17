@@ -679,3 +679,114 @@ def test_owner_fixes_a_group_identifier_with_one_plain_message(app):
     assert fixed.external_id == "@good_group"
     assert fixed.id_kind == "username"
     assert app.cooperation.pending_fix("1") is None
+
+
+def test_owner_help_lists_the_real_commands_and_panel_button(app):
+    bot = AdminBot("token", [1], app)
+    captured: dict = {}
+
+    async def fake_send(chat_id, text, reply_markup=None, parse_mode=None):
+        captured["text"] = text
+        captured["markup"] = reply_markup
+
+    bot.send = fake_send  # type: ignore[method-assign]
+    asyncio.run(
+        bot.handle_update(
+            {"message": {"chat": {"id": 1}, "from": {"id": 1}, "text": "/help"}}
+        )
+    )
+    text = captured["text"]
+    assert "راهنمای" in text
+    for command in ("/start", "/status", "/pause", "/hub"):
+        assert command in text, command
+    buttons = [b for row in captured["markup"]["inline_keyboard"] for b in row]
+    assert any(b.get("callback_data") == "adm:home" for b in buttons)
+
+
+def test_visitor_help_is_a_practical_guide_with_commands(app):
+    bot = AdminBot("token", [1], app)
+    sent: list[tuple[str, dict | None]] = []
+
+    async def fake_send(chat_id, text, reply_markup=None, parse_mode=None):
+        sent.append((text, reply_markup))
+
+    bot.send = fake_send  # type: ignore[method-assign]
+    _fake_gate(bot)
+    asyncio.run(
+        bot.handle_update(
+            {"message": {"chat": {"id": 2}, "from": {"id": 2}, "text": "/help"}}
+        )
+    )
+    text, markup = sent[-1]
+    assert "راهنما" in text and "دستورها" in text
+    for command in ("/start", "/plans", "/status", "/help"):
+        assert command in text, command
+    assert "پشتیبانی" in text
+    assert "کنترل‌پنل مدیریت" not in text
+    buttons = [b for row in markup["inline_keyboard"] for b in row]
+    assert any(b.get("url") for b in buttons)
+
+
+def test_plain_text_fallback_guides_the_owner_instead_of_only_the_panel(app):
+    bot, sent = _bot(app)
+    asyncio.run(
+        bot.handle_update(
+            {"message": {"chat": {"id": 1}, "from": {"id": 1}, "text": "12345"}}
+        )
+    )
+    assert any("متوجه نشدم" in text and "/help" in text for text in sent)
+    assert any("کنترل‌پنل مدیریت کل" in text for text in sent)
+
+
+def test_plain_greeting_gets_a_welcome_and_the_commands(app):
+    for greeting in ("سلام", "Hello 123 😊", "سلام"):
+        bot, sent = _bot(app)
+        asyncio.run(
+            bot.handle_update(
+                {"message": {"chat": {"id": 1}, "from": {"id": 1}, "text": greeting}}
+            )
+        )
+        assert any("سلام" in text and "/help" in text for text in sent), greeting
+        assert any("کنترل‌پنل مدیریت کل" in text for text in sent), greeting
+
+
+def test_long_unrelated_text_gets_the_fallback_not_only_the_panel(app):
+    bot, sent = _bot(app)
+    asyncio.run(
+        bot.handle_update(
+            {
+                "message": {
+                    "chat": {"id": 1},
+                    "from": {"id": 1},
+                    "text": "تست متن طولانی " * 40,
+                }
+            }
+        )
+    )
+    assert any("متوجه نشدم" in text for text in sent)
+    assert any("/start" in text and "/dl" in text for text in sent)
+
+
+def test_owner_scope_is_not_downgraded_when_the_owner_is_also_a_bot_admin(app):
+    created = app.bots.add(
+        "assistant", "123456:AAbbCCddEEffGG", actor="test",
+        verification={"ok": True, "username": "assistant"},
+    )
+    account_id = int(created["id"])
+    app.bot_admins.add(account_id, "1")
+    bot = AdminBot("123456:AAbbCCddEEffGG", [1], app, account_id=account_id)
+    calls: list[tuple[str, dict]] = []
+
+    def fake_call(method, payload):
+        calls.append((method, payload))
+        return {"ok": True, "result": True}
+
+    bot._call = fake_call  # type: ignore[method-assign]
+    asyncio.run(bot.register_commands(strict=True))
+    scoped = [
+        payload for method, payload in calls
+        if method == "setMyCommands" and payload["scope"] == {"type": "chat", "chat_id": 1}
+    ]
+    assert len(scoped) == 1
+    commands = [row["command"] for row in scoped[0]["commands"]]
+    assert "pause" in commands and "addadmin" in commands

@@ -10,6 +10,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from ..branding import SUPPORT_HANDLE, SUPPORT_URL
 from ..cooperation import router as coop_router
 from ..cooperation import texts as coop_texts
 from ..logging_setup import redact_text
@@ -55,6 +56,37 @@ HELP_US_INTRO = (
     "🤝 همکاری با ما\n\n"
     "دکمهٔ «همکاری با ما» را بزن تا یک لینک اختصاصی بگیری: همان لینک را باز کن، "
     "عضو شو و ربات ما را در گروه ادمین کن."
+)
+
+# The public /help answer: a short practical guide and the commands a visitor or
+# customer can use. The old answer was only the support button, so a user who
+# asked for help learned nothing about the bot.
+USER_HELP_TEXT = (
+    "📖 راهنمای استفاده و دستورها\n\n"
+    "این ربات برای مدیریت اشتراک فوروارد تلگرام است.\n\n"
+    "چطور شروع کنم؟\n"
+    "۱) از «💎 مشاهده تعرفه‌ها و خرید اشتراک» یکی از پلن‌ها را انتخاب کن و "
+    "مبلغ را کارت‌به‌کارت واریز کن.\n"
+    "۲) تصویر رسید را همین‌جا بفرست؛ بعد از تایید مدیر، اشتراک فعال می‌شود.\n"
+    "۳) توکن دو ربات BotFather را در پنل ثبت کن تا با getMe تایید شوند.\n"
+    "۴) ربات را در کانال مبدأ و گروه‌های مقصد ادمین کن و کانال و لینک "
+    "گروه‌ها را اضافه کن.\n"
+    "۵) وضعیت حساب، سهمیهٔ روزانه و شروع انتشار را از «⚙️ وضعیت حساب و "
+    "ربات‌های من» ببین.\n\n"
+    "دستورها:\n"
+    "/start — باز کردن منوی اصلی\n"
+    "/plans — مشاهدهٔ تعرفه‌ها و خرید اشتراک\n"
+    "/status — وضعیت حساب و اشتراک\n"
+    "/help — همین راهنما\n\n"
+    f"پشتیبانی رسمی: {SUPPORT_HANDLE}\n{SUPPORT_URL}"
+)
+
+# A plain message that only greets the bot gets a welcome instead of the
+# «متوجه نشدم» answer. «Hello 123 😊» starts with a greeting word on purpose.
+GREETING_RE = re.compile(
+    r"^\s*(سلام|سلام\s*علیکم|علیک\s*سلام|درود|وقت\s*بخیر|صبح\s*بخیر|"
+    r"عصر\s*بخیر|شب\s*بخیر|hi|hello|hey|hiya)\b",
+    re.IGNORECASE,
 )
 
 
@@ -650,10 +682,15 @@ class AdminBot:
         ]
         for owner_id in sorted(self.admin_ids):
             targets.append(({"type": "chat", "chat_id": int(owner_id)}, admin))
+        owner_ids = {int(owner_id) for owner_id in self.admin_ids}
         for extra_id in self._bot_admin_ids():
             try:
                 chat_id = int(str(extra_id).strip())
             except (TypeError, ValueError):
+                continue
+            if chat_id in owner_ids:
+                # An owner who is also a per-bot admin keeps the full list,
+                # never the read-only one written in the loop above.
                 continue
             targets.append(({"type": "chat", "chat_id": chat_id}, read_only))
         for scope, commands in targets:
@@ -1114,7 +1151,9 @@ class AdminBot:
         if not self._allowed(user_id):
             if text.strip() == HELP_US_BUTTON or command in {"/help_us", "/gift"}:
                 await self._helper_update(chat_id, text, sender)
-            elif command in {"/start", "/help", "/menu"}:
+            elif command == "/help":
+                await self._send_user_help(chat_id)
+            elif command in {"/start", "/menu"}:
                 # The brand identity is the front door for every visitor, a
                 # newcomer and an existing subscriber alike. The forwarder
                 # funnel is a destination *inside* this menu, never a redirect
@@ -1137,12 +1176,28 @@ class AdminBot:
                 )
             return
 
-        if command in {"/start", "/help", "/menu"}:
+        if command in {"/start", "/menu"}:
             if self._is_owner(user_id):
                 await self.control_panel.start(chat_id, user_id, user=sender)
             else:
                 # Per-bot menu admins keep their existing scoped menu.
                 await self.send_home(chat_id)
+        elif command == "/help":
+            if self._is_owner(user_id):
+                await self.send(
+                    chat_id,
+                    self._help(),
+                    reply_markup={
+                        "inline_keyboard": [[
+                            {
+                                "text": "🪟 کنترل‌پنل مدیریت",
+                                "callback_data": "adm:home",
+                            },
+                        ]]
+                    },
+                )
+            else:
+                await self._send_user_help(chat_id)
         elif command == "/panel":
             await self._send_panel(chat_id)
         elif command == "/status":
@@ -1244,7 +1299,7 @@ class AdminBot:
                 return
             if await self._maybe_download(chat_id, text):
                 return
-            await self.control_panel.admin_home(chat_id)
+            await self._fallback_help(chat_id, text)
 
     @staticmethod
     def _receipt_payload(message: dict[str, Any]) -> tuple[str, str]:
@@ -1672,9 +1727,55 @@ class AdminBot:
         else:
             await self.send(chat_id, f"تغییری اعمال نشد: {delivery_id}")
 
+    async def _send_user_help(self, chat_id: int | str) -> None:
+        """Public /help: the practical guide and commands every user can run."""
+        await self.send(
+            chat_id,
+            USER_HELP_TEXT,
+            reply_markup={
+                "inline_keyboard": [
+                    [{"text": f"💬 پشتیبانی {SUPPORT_HANDLE}", "url": SUPPORT_URL}],
+                ]
+            },
+        )
+
+    async def _fallback_help(self, chat_id: int | str, text: str) -> None:
+        """A stray plain message: say what the bot can do, then show the menu.
+
+        Before this the owner's plain text («سلام»، «12345»، a long paragraph)
+        was answered only with the admin panel heading, so nothing told the
+        user what the bot expects or which commands exist.
+        """
+        value = " ".join(str(text or "").split())
+        if GREETING_RE.match(value):
+            head = (
+                "👋 سلام! این ربات مدیریت سامانه فورواردر تلگرام است: "
+                "خرید و تمدید اشتراک، اتصال ربات‌ها، مدیریت گروه‌های مقصد و "
+                "شروع انتشار.\n\n"
+                "از منوی زیر شروع کن یا دستور /help را بزن تا فهرست دستورها را ببینی."
+            )
+        else:
+            snippet = value[:40] + ("…" if len(value) > 40 else "")
+            head = (
+                f"🤔 متوجه نشدم «{snippet}» به چه کاری مربوط است.\n"
+                "این ربات برای مدیریت فوروارد تلگرام است؛ برای ادامه یکی از "
+                "این کارها را انجام بده:\n"
+                "• باز کردن داشبورد و دکمه‌های مدیریت: /start یا /menu\n"
+                "• دیدن فهرست کامل دستورها: /help\n"
+                "• وضعیت سامانه: /status\n"
+                "• دانلود فایل از لینک: /dl <لینک>\n"
+                "• توقف یا ادامهٔ ارسال: /pause یا /resume"
+            )
+        await self.send(chat_id, head)
+        await self.control_panel.admin_home(chat_id)
+
     @staticmethod
     def _help() -> str:
         return (
+            "📖 راهنمای ربات مدیریت فورواردر\n"
+            "برای دیدن منوی دکمه‌ای /start یا /menu را بزن؛ هر کار اصلی را "
+            "می‌توانی از دکمه‌های همان منو انجام دهی.\n"
+            "دستورها:\n"
             "🪟 پنل شیشه‌ای فرماندهی MultiPlatformPublisher\n"
             "/menu — منوی دکمه‌ای کامل\n"
             "/panel — باز کردن پنل شیشه‌ای گرافیکی\n"

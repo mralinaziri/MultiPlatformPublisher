@@ -614,6 +614,113 @@ test("cron leaves an already-correct webhook alone", async () => {
   }
 });
 
+test("/help returns a real guide and command list instead of only the support button", async () => {
+  const env = makeEnv();
+  const synced = await worker.fetch(
+    await signedRequest(env, "/engine/sync", {
+      bots: [
+        {
+          account_id: 2,
+          username: "manager-bot",
+          token: "123:ABC",
+          enabled: true,
+          config: {},
+        },
+      ],
+      payments: { support_url: "https://t.me/alinaziribot", configured: true },
+    }),
+    env,
+    makeCtx(),
+  ).then((response) => response.json());
+  const bot = synced.bots[0];
+  const telegram = fakeTelegram();
+  try {
+    const ctx = makeCtx();
+    const response = await worker.fetch(
+      await webhookRequest(env, bot.bot_key, bot.secret_token, {
+        update_id: 12,
+        message: {
+          message_id: 2,
+          from: { id: 248157325, first_name: "Ali" },
+          chat: { id: 248157325, type: "private" },
+          text: "/help",
+        },
+      }),
+      env,
+      ctx,
+    );
+    assert.equal(response.status, 200);
+    await Promise.all(ctx.waits);
+    const sent = telegram.sentTexts();
+    assert.equal(sent.length, 1);
+    const body = sent[0].body.text;
+    assert.match(body, /راهنما/);
+    assert.match(body, /دستورها/);
+    for (const cmd of ["/start", "/plans", "/status", "/help"]) {
+      assert.ok(body.includes(cmd), cmd);
+    }
+    const buttons = sent[0].body.reply_markup.inline_keyboard.flat();
+    assert.ok(buttons.some((button) => button.callback_data === "sb:plans"));
+    assert.ok(buttons.some((button) => button.url === "https://t.me/alinaziribot"));
+  } finally {
+    telegram.restore();
+  }
+});
+
+test("sub-bot /help lists its configured commands", async () => {
+  const env = makeEnv();
+  const synced = await worker.fetch(
+    await signedRequest(env, "/engine/sync", {
+      bots: [
+        {
+          account_id: 5,
+          username: "alinaziri11bot",
+          token: "123:ABC",
+          enabled: true,
+          config: {
+            welcome: "<b>سلام</b>",
+            commands: [
+              { command: "start", description: "شروع" },
+              { command: "panel", description: "پنل منوی من" },
+            ],
+            buttons: [
+              { id: "guide", label: "📖 راهنما", action: "menu", target: "main", keyboard: "inline" },
+            ],
+          },
+        },
+      ],
+      payments: { support_url: "https://t.me/alinaziribot", configured: true },
+    }),
+    env,
+    makeCtx(),
+  ).then((response) => response.json());
+  const bot = synced.bots[0];
+  const telegram = fakeTelegram();
+  try {
+    const ctx = makeCtx();
+    await worker.fetch(
+      await webhookRequest(env, bot.bot_key, bot.secret_token, {
+        update_id: 13,
+        message: {
+          message_id: 3,
+          from: { id: 248157325, first_name: "Ali" },
+          chat: { id: 248157325, type: "private" },
+          text: "/help",
+        },
+      }),
+      env,
+      ctx,
+    );
+    await Promise.all(ctx.waits);
+    const body = telegram.sentTexts()[0].body.text;
+    assert.ok(body.includes("/start — شروع"));
+    assert.ok(body.includes("/panel — پنل منوی من"));
+    assert.match(body, /راهنما/);
+  } finally {
+    telegram.restore();
+  }
+});
+
 test("cron drops done jobs older than a week and keeps every open one", async () => {
   const env = makeEnv();
   const now = Math.floor(Date.now() / 1000);
