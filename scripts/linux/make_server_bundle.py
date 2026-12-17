@@ -24,6 +24,7 @@ Never print secret values; only paths and sizes are reported.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import shutil
 import sqlite3
@@ -37,7 +38,9 @@ EXCLUDED_DIRS = {
     ".git", ".venv", "venv", "build", "dist", "cloud", "saas", "archive",
     "tests", "screenshots", "reports", "PROJECT_AUDIT_REPORT",
     ".pytest_cache", ".ruff_cache", ".mypy_cache", "mpp.egg-info",
-    ".github", ".freebuff", ".claude", "node_modules",
+    ".github", ".freebuff", ".claude", "node_modules", "__pycache__",
+    # Tunnel cores are platform binaries and are never needed for direct mode.
+    "tools", ".cloud-attachments", ".githooks",
 }
 EXCLUDED_DIR_PREFIXES = ("_pre_fix_snapshot",)
 EXCLUDED_SUFFIXES = (
@@ -45,6 +48,9 @@ EXCLUDED_SUFFIXES = (
     ".sqlite3", ".enc", ".session", ".log", ".pyc", ".pyo", ".bak", ".old",
 )
 EXCLUDED_FILES = {"mpp.exe.old", "MultiPlatformPublisher.exe.old", "groups.html"}
+# The panel (Pterodactyl) profile keeps only what the engine needs at runtime:
+# 512 MB RAM and a 1 GB disk leave no room for tests, docs, assets or tools.
+PANEL_EXTRA_DIRS = {"docs", "assets", "scripts", "packaging"}
 LIVE_DATA_DIRS = ("media/storage", "branding", "ops", "receipts")
 LIVE_DATA_FILES = ("engine-id.txt",)
 
@@ -62,12 +68,14 @@ def _skip_source_file(name: str) -> bool:
     lowered = name.lower()
     if lowered.startswith(".env.") and lowered != ".env.example":
         return True
+    if name.startswith(".") and name != ".env.example":
+        return True
     if any(lowered.endswith(suffix) for suffix in EXCLUDED_SUFFIXES):
         return True
     return lowered.endswith((".key", ".pem", ".pfx", ".p12"))
 
 
-def copy_source(source: Path, dest: Path) -> int:
+def copy_source(source: Path, dest: Path, panel: bool = False) -> int:
     """Copy the project source tree without private/build/local-state files."""
     count = 0
     for current, dirs, files in os.walk(source):
@@ -81,12 +89,18 @@ def copy_source(source: Path, dest: Path) -> int:
         if relative == Path("."):
             # Never ship the local data/, logs/, backups/ or config secrets.
             dirs[:] = [name for name in dirs if name not in {"data", "logs", "backups"}]
+            if panel:
+                dirs[:] = [name for name in dirs if name not in PANEL_EXTRA_DIRS]
         if relative == Path("config"):
             dirs[:] = [name for name in dirs if name != "proxy"]
         target_dir = dest / relative
         target_dir.mkdir(parents=True, exist_ok=True)
         for name in sorted(files):
             if relative == Path("config") and name == "settings.toml":
+                continue
+            if panel and relative == Path(".") and (
+                name.lower().endswith((".md", ".spec")) or name == "LICENSE"
+            ):
                 continue
             if _skip_source_file(name):
                 continue
@@ -160,13 +174,28 @@ def copy_live_state(live_root: Path, app_dir: Path, with_tunnel: bool) -> list[s
     return notes
 
 
+def apply_direct_settings(project_root: Path, settings_path: Path) -> None:
+    """Rewrite the staged settings for a server outside Iran (no proxy)."""
+    module_path = project_root / "deploy" / "linux" / "prepare_settings.py"
+    spec = importlib.util.spec_from_file_location("mpp_prepare_settings", module_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    text = settings_path.read_text(encoding="utf-8")
+    settings_path.write_text(
+        module.patch_settings(text, mode="direct"), encoding="utf-8"
+    )
+
+
 def build_bundle(
     project_root: Path,
     live_root: Path,
     out_path: Path,
     *,
     with_tunnel: bool = False,
+    profile: str = "full",
 ) -> dict[str, object]:
+    if profile not in {"full", "panel"}:
+        raise SystemExit(f"unknown profile: {profile}")
     if not (project_root / "mpp" / "cli.py").is_file():
         raise SystemExit(f"not a project root: {project_root}")
     if not (live_root / "data" / "mpp.db").is_file():
@@ -175,11 +204,19 @@ def build_bundle(
     if out_path.exists():
         out_path.unlink()
     with tempfile.TemporaryDirectory(prefix="mpp-bundle-") as temp:
+        panel = profile == "panel"
         app_dir = Path(temp) / "app"
         app_dir.mkdir(parents=True)
-        files = copy_source(project_root, app_dir)
-        notes = copy_live_state(live_root, app_dir, with_tunnel)
-        if not (app_dir / "deploy" / "linux" / "install.sh").is_file():
+        files = copy_source(project_root, app_dir, panel=panel)
+        notes = copy_live_state(live_root, app_dir, with_tunnel and not panel)
+        if panel:
+            settings = app_dir / "config" / "settings.toml"
+            if settings.is_file():
+                apply_direct_settings(project_root, settings)
+                notes.append("settings -> direct mode for the server (proxy off)")
+            if not (app_dir / "deploy" / "panel" / "start-panel.sh").is_file():
+                raise SystemExit("deploy/panel/start-panel.sh is missing from the source tree")
+        elif not (app_dir / "deploy" / "linux" / "install.sh").is_file():
             raise SystemExit("deploy/linux/install.sh is missing from the source tree")
         out_path.parent.mkdir(parents=True, exist_ok=True)
         with tarfile.open(out_path, "w:gz") as archive:
@@ -204,15 +241,23 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="include config/proxy (owner tunnel profile; contains a secret)",
     )
+    parser.add_argument(
+        "--profile",
+        choices=("full", "panel"),
+        default="full",
+        help="panel = slim bundle for a Pterodactyl panel (no docs/tests/scripts, direct settings)",
+    )
     args = parser.parse_args(argv)
     result = build_bundle(
         Path(args.project_root),
         Path(args.live_root),
         Path(args.out),
         with_tunnel=bool(args.with_tunnel),
+        profile=args.profile,
     )
     print(f"bundle: {result['out']}")
     print(f"size  : {int(result['bytes']) / (1024 * 1024):.1f} MB")
+    print(f"profile: {args.profile}")
     print(f"source files: {result['source_files']}")
     for note in result["notes"]:
         print(f"  {note}")

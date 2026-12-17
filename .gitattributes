@@ -25,6 +25,7 @@
 scripts/**/*.py text eol=lf
 # Linux deployment units/scripts are copied to a Debian/Ubuntu server as-is.
 deploy/linux/** text eol=lf
+deploy/panel/** text eol=lf
 .gitignore      text eol=lf
 .gitattributes  text eol=lf
 .gitleaks.toml  text eol=lf

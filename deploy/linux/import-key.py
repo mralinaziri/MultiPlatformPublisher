@@ -63,7 +63,11 @@ def main(argv: list[str]) -> int:
     if not escrow.is_file():
         print(f"error: escrow file not found: {escrow}", file=sys.stderr)
         return 1
-    passphrase = getpass.getpass("گذرواژهٔ escrow: ")
+    # MPP_ESCROW_PASSPHRASE lets a panel console run without an interactive
+    # prompt; set it only for that one start and remove it right after.
+    passphrase = os.environ.get("MPP_ESCROW_PASSPHRASE", "")
+    if not passphrase:
+        passphrase = getpass.getpass("گذرواژهٔ escrow: ")
     try:
         key = import_key(escrow, passphrase)
     except Exception as exc:  # noqa: BLE001 - never echo the passphrase

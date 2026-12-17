@@ -166,3 +166,48 @@ def test_server_bundle_with_tunnel_is_opt_in(tmp_path):
     with tarfile.open(out) as archive:
         names = set(archive.getnames())
     assert "app/config/proxy/tunnel.source" in names
+
+
+def test_panel_profile_is_slim_and_switches_settings_to_direct(tmp_path):
+    module = _load("scripts/linux/make_server_bundle.py")
+    project, live = _make_trees(tmp_path)
+    (project / "docs").mkdir()
+    (project / "docs" / "GUIDE.md").write_text("# doc\n", encoding="utf-8")
+    (project / "README.md").write_text("# readme\n", encoding="utf-8")
+    (project / "assets").mkdir()
+    (project / "assets" / "logo.png").write_bytes(b"png")
+    (project / "scripts" / "linux").mkdir(parents=True)
+    (project / "scripts" / "linux" / "tool.py").write_text("\n", encoding="utf-8")
+    (project / "deploy" / "panel").mkdir(parents=True)
+    (project / "deploy" / "panel" / "start-panel.sh").write_text("# start\n", encoding="utf-8")
+    (project / "deploy" / "panel" / "requirements.txt").write_text("SQLAlchemy\n", encoding="utf-8")
+    (project / "deploy" / "linux" / "prepare_settings.py").write_text(
+        (ROOT / "deploy" / "linux" / "prepare_settings.py").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (live / "config" / "settings.toml").write_text(
+        '[telegram]\nproxy_url = "socks5h://127.0.0.1:10808"\nrequire_vpn_isolation = false\n'
+        '[proxy]\nenabled = true\nrequired = true\n',
+        encoding="utf-8",
+    )
+    out = tmp_path / "panel-bundle.tar.gz"
+    result = module.build_bundle(project, live, out, profile="panel")
+    with tarfile.open(out) as archive:
+        names = set(archive.getnames())
+        settings_file = archive.extractfile("app/config/settings.toml")
+        assert settings_file is not None
+        settings = settings_file.read().decode("utf-8")
+    assert "app/deploy/panel/start-panel.sh" in names
+    assert "app/deploy/panel/requirements.txt" in names
+    assert "app/deploy/linux/prepare_settings.py" in names
+    assert "app/config/settings.toml" in names
+    assert not any(n.startswith("app/docs") for n in names)
+    assert not any(n.startswith("app/assets") for n in names)
+    assert not any(n.startswith("app/scripts") for n in names)
+    assert "app/README.md" not in names
+    assert not any("config/proxy" in n for n in names)
+    assert 'proxy_url = ""' in settings
+    assert "enabled = false" in settings
+    assert "required = false" in settings
+    assert any("direct mode" in note for note in result["notes"])
+    assert not any("tunnel profile" in note for note in result["notes"])

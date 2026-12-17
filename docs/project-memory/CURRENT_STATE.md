@@ -3,6 +3,8 @@
 **تاریخ ثبت:** ۲۰۲۶-۱۲-۱۷ · **Branch:** `main` · **نسخهٔ پروژه:** `3.0.0`
 **Repository:** `alinaziri1381/MultiPlatformPublisher`
 
+> **۲۰۲۶-۱۲-۱۷ (بستهٔ پنل هاست):** سرور مالک پنل Pterodactyl با ۵۱۲MB رم/۱GB دیسک و بدون SSH/systemd است؛ `deploy/panel/start-panel.sh` + `requirements.txt` اضافه شد و `make_server_bundle.py --profile panel` بستهٔ سبک ۵٫۱MB (۱۹۳ فایل، بدون تست/مستندات/assets/scripts/tools) می‌سازد و settings را direct می‌کند. تست: `pytest tests/test_linux_deploy.py -q` → ۷ passed؛ `ruff check .` پاس؛ `bash -n start-panel.sh` پاس؛ ساخت واقعی بستهٔ پنل موفق؛ اجرای روی پنل انجام نشده. جزئیات در `docs/DEPLOY_LINUX_FA.md` بخش ۸.
+
 > **۲۰۲۶-۱۲-۱۷ (بستهٔ استقرار لینوکس):** `deploy/linux/` (نصب‌کنندهٔ Debian/Ubuntu، `mpp.service` با ری‌استارت خودکار، تایمر بکاپ روزانهٔ `/var/backups/mpp`، `import-key.py` برای انتقال کلید escrow ویندوز به `MPP_MASTER_KEY` در `.env`، `prepare_settings.py` برای حالت direct/proxy، `check-network.sh`)، `scripts/linux/make_server_bundle.py` برای ساخت بستهٔ انتقال از نصب زنده، و راهنمای `docs/DEPLOY_LINUX_FA.md`. کلید DPAPI ویندوزی روی لینوکس باز نمی‌شود و مسیر رسمی، فایل escrow است. حالت پیش‌فرض سرور direct است (بدون پروکسی 10808) چون سرور خارج از ایران مستقیم به تلگرام و Worker وصل می‌شود؛ حالت proxy فقط برای سرور فیلترشده است. تست: `pytest tests/test_linux_deploy.py -q` → ۶ passed؛ `ruff check .` پاس؛ `bash -n` سه اسکریپت پاس؛ ساخت بستهٔ واقعی از نصب زنده → ۸٫۹MB و بدون `master.key`/`backups`/`logs`/`tests`/`cloud`. **روی سرور واقعی اجرا نشده** چون سرور هنوز در دسترس نیست.
 
 > توجه: GitHub هنگام Push اعلام می‌کند مخزن به

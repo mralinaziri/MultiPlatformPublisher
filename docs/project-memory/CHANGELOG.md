@@ -7,6 +7,15 @@
 
 ## [Unreleased] — ۲۰۲۶-۱۲-۱۷
 
+### Added — بستهٔ سبک و اسکریپت استارت برای پنل هاست Pterodactyl
+
+- **چرا:** سرور مالک یک پنل هاست رایگان/کوچک است (`78.154.103.30:13182`، نود `FREE-EU-RO-25`، پلن Node، ۵۱۲ MB رم، ۱ GB دیسک، بدون SSH/systemd). بسته و اسکریپت قبلی به SSH و systemd نیاز داشتند.
+- **فایل‌های تازه:** `deploy/panel/start-panel.sh` (ساخت venv، نصب وابستگی‌های runtime، پایتون محلی با `uv` اگر تصویر پایتون ۳٫۱۱+ نداشت، اجبار حالت direct، واردکردن خودکار escrow، اجرای `python -m mpp run --confirm-live` در پیش‌زمینه)، `deploy/panel/requirements.txt` (فقط ۶ وابستگی runtime، بدون yt-dlp/PySide6)، پشتیبانی `MPP_ESCROW_PASSPHRASE` در `deploy/linux/import-key.py` برای کنسول بدون TTY.
+- **بستهٔ سبک:** `scripts/linux/make_server_bundle.py --profile panel` فقط `mpp/`، `deploy/`، `config/`، `data/` را می‌گیرد (بدون تست، مستندات، assets، scripts، packaging، tools، `__pycache__`) و `settings.toml` را از قبل direct می‌کند؛ خروجی واقعی از نصب زنده: **۵٫۱ MB**، ۱۹۳ فایل سورس. `tools/` و پوشه‌های مخفی هم از بستهٔ کامل حذف شدند.
+- **برآورد منابع:** venv حداقلی ≈ ۷۰ MB؛ سورس+دیتابیس ≈ ۲۰ MB؛ با پایتون محلی `uv` ≈ ۱۰۰–۱۵۰ MB؛ مجموع ۱۰۰–۳۰۰ MB از ۱ GB. رم موتور ≈ ۶۰–۱۲۰ MB (ویندوز ۴۶ MB) در ۵۱۲ MB جا می‌شود. CPU 35% کافی است.
+- **تعارض ویندوز:** در `docs/DEPLOY_LINUX_FA.md` بخش ۸ صریح شد که قبل از اولین Start روی پنل باید موتور ویندوز و وظیفه‌های Task Scheduler (`MultiPlatformPublisher-*`/`MPP-*`) خاموش/غیرفعال شوند؛ قفل `data/mpp.lock` فقط درون یک پوشه کار می‌کند و دو ماشین را هماهنگ نمی‌کند.
+- **تست‌ها:** `bash -n deploy/panel/start-panel.sh` پاس؛ `pytest tests/test_linux_deploy.py -q` → **۷ passed** (تست تازهٔ پروفایل پنل)؛ `ruff check .` پاس؛ ساخت واقعی بستهٔ پنل از نصب زنده → ۵٫۱ MB، بدون docs/assets/scripts/tests/tools/master.key/backups و با `settings.toml` در حالت direct. اجرای `start-panel.sh` روی سرور واقعی انجام نشده (پنل هنوز در دسترس نیست).
+
 ### Added — بستهٔ استقرار لینوکس و انتقال MPP به سرور
 
 - **چرا:** مالک یک سرور برای همیشه‌آنلاین‌بودن ربات‌ها خریده و می‌خواهد MPP از ویندوز به آن منتقل شود؛ در مخزن هیچ فایل استقرار لینوکسی (Docker/systemd/اسکریپت) وجود نداشت و تنها مسیر موجود ویندوز بود.

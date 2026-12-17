@@ -4,10 +4,16 @@
 که همیشه روشن است. اگر سرور **ویندوز** است، این بسته به کار نمی‌آید؛ از
 [`INSTALL_WINDOWS.md`](../INSTALL_WINDOWS.md) استفاده کنید.
 
+دو مسیر پشتیبانی می‌شود:
+
+- **VPS/سرور لینوکسی با SSH و systemd** — بخش‌های ۱ تا ۷ و ۹ (`deploy/linux/`).
+- **پنل هاست Pterodactyl بدون SSH/systemd** (مثل پلن Node مالک با ۵۱۲MB رم و ۱GB دیسک) — بخش ۸ (`deploy/panel/`).
+
 بستهٔ استقرار در این پوشه‌هاست:
 
 | فایل | کار |
 |---|---|
+| `deploy/panel/start-panel.sh` + `requirements.txt` | اجرای MPP در کنسول پنل (ساخت venv، نصب وابستگی‌های سبک، حالت direct، استارت موتور) |
 | `deploy/linux/install.sh` | نصب پایتون/وابستگی‌ها، کاربر و سرویس systemd، تایمر بکاپ |
 | `deploy/linux/mpp.service` | سرویس همیشگی با ری‌استارت خودکار بعد از کرش و بوت |
 | `deploy/linux/mpp-backup.service` / `.timer` + `backup.sh` | بکاپ روزانهٔ ۰۳:۳۰ در `/var/backups/mpp` |
@@ -45,6 +51,8 @@ unit سیستمی، نه اسکریپت `.sh`. تنها مستند استقرا�
 ---
 
 ## ۲. سرور چه چیزی لازم دارد؟
+
+> اگر سرور یک **پنل هاست** است (بدون SSH و systemd) به بخش ۸ بروید؛ آن بخش برای پلن ۵۱۲MB/۱GB مالک نوشته شده است.
 
 - Ubuntu 22.04/24.04 یا Debian 12، ۶۴ بیتی (پیشنهاد: Ubuntu 24.04 که Python 3.12 دارد).
 - Python **3.11 یا بالاتر** (روی Ubuntu 22.04 باید `python3.11` و `python3.11-venv` از
@@ -257,7 +265,154 @@ cd /opt/mpp && sudo -u mpp .venv/bin/python -m mpp cloud status
 
 ---
 
-## ۸. عیب‌یابی سریع
+## ۸. پنل هاست Pterodactyl (بدون SSH و systemd)
+
+مشخصات سروری که علی خریده: `78.154.103.30:13182`، پلن **Node**، نود `FREE-EU-RO-25`
+(رومانی/اروپا)، ۵۱۲ MB رم، ۱ GB دیسک، CPU 35%، بدون SSH/systemd و فقط کنسول و
+فایل‌منیجر و Startup Command. این پنل معمولاً **Pterodactyl** است.
+
+### آیا با ۵۱۲ MB رم و ۱ GB دیسک می‌شود؟
+
+بله، با **بستهٔ سبک پنل** (`--profile panel`). PyInstaller، PySide6، yt-dlp، تست‌ها و
+مستندات در این بسته نیستند.
+
+| جزء | حجم تقریبی |
+|---|---|
+| فایل دانلودی `mpp-panel-bundle.tar.gz` | حدود ۵ MB |
+| سورس استخراج‌شده (`mpp/`، `deploy/`، `config/`، `data/`) | حدود ۲۰ MB (دیتابیس ۸ MB + branding ۱٫۵ MB + کد ۹ MB) |
+| وابستگی‌های runtime در `.venv` (`SQLAlchemy`, `telethon`, `cryptography`, `httpx`, `dotenv`, `PySocks`) | حدود ۷۰ MB (بدون cache) |
+| اگر پایتون سیستمی نباشد و `uv` پایتون ۳٫۱۲ دانلود کند | حدود ۱۰۰ تا ۱۵۰ MB اضافه |
+| بکاپ/لاگ (با چرخش) | چند ده MB |
+| **مجموع معمول** | **حدود ۱۰۰ تا ۳۰۰ MB از ۱ GB** |
+
+رم: موتور زندهٔ ویندوز الان حدود ۴۶ MB است؛ روی لینوکس با ۶ ربات معمولاً ۶۰ تا
+۱۲۰ MB می‌شود. نصب اولیهٔ وابستگی‌ها (`pip`) می‌تواند چند ثانیه تا ۳۰۰ MB اوج بگیرد؛
+۵۱۲ MB کافی است، ولی اگر پنل وسط نصب پروسه را از رم خارج کرد، یک بار دیگر Start
+بزنید (بسته‌ها نصب‌شده می‌مانند) یا پلن را موقتاً بالاتر ببرید. CPU 35% برای فوروارد
+و پولینگ سبک کافی است.
+
+### گام ۱ — روی ویندوز: ساخت بستهٔ پنل و فایل کلید
+
+```powershell
+cd "$env:LOCALAPPDATA\MultiPlatformPublisher"
+.\mpp.exe key-export "$env:USERPROFILE\Desktop\mpp-key-escrow.json"
+
+cd "E:\Work\فوروارد تلگرام"
+.\.venv\Scripts\python.exe scripts\linux\make_server_bundle.py --profile panel `
+    --out "$env:USERPROFILE\Desktop\mpp-panel-bundle.tar.gz"
+```
+
+بستهٔ پنل شامل این‌هاست: `app/mpp/`، `app/deploy/` (شامل `deploy/panel/` و
+`deploy/linux/import-key.py`)، `app/config/settings.toml` که **از قبل روی حالت direct
+(بدون پروکسی) تنظیم شده**، `app/.env` (رازهای ابر)، و دیتابیس `app/data/mpp.db`
+(کپی سازگار با Online Backup، حتی وقتی موتور ویندوز روشن است) به‌همراه `branding`،
+`ops`، `receipts` و `engine-id.txt`. `master.key` ویندوزی (DPAPI) و بکاپ‌ها و لاگ‌ها
+داخل بسته نیستند. مسیر `config/proxy` هم منتقل نمی‌شود.
+
+### گام ۲ — آپلود در فایل‌منیجر پنل
+
+در پنل، فایل‌منیجر سرور را باز کنید (پوشهٔ اصلی معمولاً `/home/container`):
+
+1. `mpp-panel-bundle.tar.gz` و `mpp-key-escrow.json` را آپلود کنید.
+2. روی بسته دکمهٔ **Unarchive** را بزنید (یا در کنسول `tar -xzf mpp-panel-bundle.tar.gz --strip-components=1`).
+   - اگر Unarchive پوشهٔ `app/` ساخت، در همهٔ مسیرهای زیر `app/` را جلوی مسیر بگذارید
+     (و Startup Command را `bash app/deploy/panel/start-panel.sh` بگذارید).
+   - اگر با `--strip-components=1` استخراج شد، فایل‌ها در ریشه‌اند و Startup Command
+     می‌شود `bash deploy/panel/start-panel.sh`.
+3. بعد از استخراج، خود فایل `mpp-panel-bundle.tar.gz` را حذف کنید تا دیسک کم نیاید.
+
+### گام ۳ — دستور استارت در پنل
+
+فیلد **Startup Command** پنل را روی این بگذارید (فیلد Port را دست نزنید):
+
+```
+bash deploy/panel/start-panel.sh
+```
+
+`start-panel.sh` در هر Start این کارها را انجام می‌دهد:
+
+1. پایتون ۳٫۱۱ یا بالاتر را پیدا می‌کند: اول `python3` سیستم، بعد `.venv` موجود؛
+   اگر هیچ‌کدام نبود با ابزار تک‌فایلی `uv` یک پایتون ۳٫۱۲ محلی در همان پوشه نصب
+   می‌کند (حدود ۱۰۰ MB).
+2. وابستگی‌های سبک را در `.venv` نصب می‌کند (یک بار؛ با hash فقط وقتی `requirements.txt`
+   عوض شود تکرار می‌شود).
+3. `config/settings.toml` را روی حالت **direct** می‌گذارد: `proxy_url = ""`،
+   `[proxy] enabled=false required=false`، `require_vpn_isolation=false`.
+4. اگر `MPP_MASTER_KEY` در `.env` نباشد و `mpp-key-escrow.json` کنار فایل‌ها باشد،
+   به‌صورت خودکار آن را وارد می‌کند. اگر کنسول پنل اجازهٔ پرسیدن گذرواژه را نداد،
+   متغیر موقت `MPP_ESCROW_PASSPHRASE` را در Variables پنل بگذارید، یک بار Start
+   بزنید و بعد حذفش کنید.
+5. موتور را در پیش‌زمینه اجرا می‌کند: `python -m mpp run --confirm-live` تا کنسول پنل
+   لاگ را نشان بدهد و پنل بعد از خروج دوباره آن را بالا بیاورد.
+
+اگر پنل تصویر (egg/image) **Node** دارد و پایتون ندارد: `start-panel.sh` خودش با `uv`
+پایتون را نصب می‌کند، به شرطی که `curl` در تصویر باشد. اگر `curl` نبود، یکی از این
+راه‌ها:
+
+- در پنل تصویر/egg را به Python 3.11 یا 3.12 عوض کنید (بهترین راه).
+- فایل اجرایی `uv` لینوکسی (x86_64) را روی ویندوز دانلود و در `.tools/bin/uv` آپلود
+  کنید و `chmod +x .tools/bin/uv` بزنید.
+- اگر پنل اجازهٔ هیچ باینری/نصب پکیجی نمی‌دهد، این هاست برای MPP مناسب نیست؛ به VPS
+  لینوکسی با SSH (بخش‌های ۱ تا ۷) یا تغییر image پنل به Python نیاز دارید.
+
+### پروکسی و پورت در پنل
+
+- سرور در اروپا (رومانی) است، پس **پروکسی لازم نیست**. بسته از قبل direct است و
+  `start-panel.sh` هر بار direct را اعمال می‌کند. `MPP_TELEGRAM_PROXY` را در `.env`
+  خالی بگذارید. (اگر روزی خواستید proxy را دستی رد کنید: `MPP_PANEL_MODE=keep`.)
+- MPP هیچ پورت ورودی نمی‌خواهد؛ فقط خروجی ۴۴۳ به `api.telegram.org`،
+  `mpp-hybrid.alinaziri1381.workers.dev` و `pypi.org`/`astral.sh`/`github.com` برای نصب.
+  پورتی که پنل می‌دهد را باز نکنید و داشبورد ۸۷۶۵ را در پنل اجرا نکنید.
+
+### دیتابیس و کلید اصلی در پنل
+
+- دیتابیس: همان `data/mpp.db` داخل بسته (یا `app/data/mpp.db`)؛ نیازی به تنظیم جدا نیست.
+- کلید: `master.key` ویندوز با DPAPI قفل است و روی لینوکس باز نمی‌شود. مسیر درست،
+  فایل escrow از `mpp.exe key-export` است که در گام ۲ آپلود می‌شود و در گام ۳ در
+  `.env` به `MPP_MASTER_KEY=<64 hex>` تبدیل می‌شود. بعد از موفقیت، `mpp-key-escrow.json`
+  را از فایل‌منیجر حذف کنید.
+- اگر خواستید دستی وارد کنید (بعد از یک بار Start که `.venv` ساخته شد) Startup Command
+  را موقتاً این بگذارید، Start بزنید، بعد برگردانید:
+  ```
+  .venv/bin/python deploy/linux/import-key.py mpp-key-escrow.json .env
+  ```
+
+### بررسی آنلاین‌بودن در پنل
+
+- کنسول پنل باید خط‌های `hybrid engine started`، `cloud sync ok: 6 bot(s) …` و
+  `answers through the cloud webhook` را نشان بدهد.
+- در فایل‌منیجر، `data/engine-alive.json` را باز کنید: باید `"stalled": false` و زمان
+  تازه باشد. لاگ کامل در `logs/mpp.log` است.
+- از حساب مالک به `@alinaziribot` دستور `/help` بفرستید؛ باید راهنما بیاید.
+- اگر ربات قبلاً روی وب‌هوک ابر بود، همان Worker جواب‌ها را به موتور تازه می‌دهد؛
+  نیازی به تغییر تنظیمات Cloudflare نیست.
+
+### تعارض با موتور ویندوز — قبل از Start روی پنل
+
+**قبل از اولین Start روی پنل، موتور ویندوز را کامل خاموش کنید.** دو موتور هم‌زمان
+با یک توکن و یک صف/وب‌هوک ابر کار نمی‌کنند و ممکن است پیام تکراری بفرستند یا همگام‌سازی
+را خراب کنند:
+
+```powershell
+# موتور را ببندید
+Get-Process -Name mpp -ErrorAction SilentlyContinue | Stop-Process -Force
+# جلوگیری از بالا آمدن دوباره بعد از ری‌استارت ویندوز
+# (شامل MultiPlatformPublisher-Engine، MPP-Autostart و watchdog)
+Get-ScheduledTask | Where-Object { $_.TaskName -match '^(MultiPlatformPublisher-|MPP-)' } |
+    Disable-ScheduledTask
+```
+
+برای روشن‌کردن دوباره در صورت نیاز، همان وظیفه‌ها را با `Enable-ScheduledTask` برگردانید.
+
+- اگر خواستید اول سرور را تست کنید، موتور ویندوز را خاموش کنید و به‌جایش `mpp.exe`
+  را دوباره روشن نکنید؛ بعد از تأیید سرور، ویندوز را خاموش نگه دارید.
+- دیتابیس ویندوز (`%LOCALAPPDATA%\MultiPlatformPublisher\data`) و فایل escrow را
+  به‌عنوان نسخهٔ پشتیبان نگه دارید.
+- داخل سرور، قفل `data/mpp.lock` (flock) از دوش نمونه در همان پوشه جلوگیری می‌کند و
+  پنل هم فقط یک پروسه دارد؛ ولی این قفل دو ماشین جدا را هماهنگ نمی‌کند — برای همین
+  خاموش‌کردن ویندوز لازم است.
+
+## ۹. عیب‌یابی سریع
 
 | نشانه | احتمال | کار |
 |---|---|---|
@@ -267,3 +422,7 @@ cd /opt/mpp && sudo -u mpp .venv/bin/python -m mpp cloud status
 | `cloud sync failed` | سرور به Cloudflare نمی‌رسد یا راز ابر غلط است | `mpp cloud check` و `curl https://.../health` |
 | ربات جواب نمی‌دهد | موتور ویندوز هنوز روشن است و با سرور رقابت می‌کند | موتور ویندوز را خاموش کنید؛ `systemctl status mpp` و لاگ را ببینید |
 | `database is locked` | دو نمونه هم‌زمان | فقط `mpp.service` را روشن نگه دارید؛ نسخهٔ دستی را ببندید |
+| (پنل) `ERROR: MPP_MASTER_KEY is missing` | escrow آپلود یا وارد نشده | `mpp-key-escrow.json` را در همان پوشهٔ `app/` بگذارید و Start بزنید؛ یا `MPP_ESCROW_PASSPHRASE` موقت |
+| (پنل) `no Python 3.11+ found` | image پنل Node است و `uv` هم نصب نشد | egg/image را Python کنید یا `uv` را در `.tools/bin/uv` آپلود کنید (بخش ۸) |
+| (پنل) نصب وابستگی‌ها وسط کار قطع شد | رم/CPU کم یا اینترنت موقت | دوباره Start بزنید؛ نصب از همان `.venv` ادامه می‌یابد |
+| (پنل) دو ربات هم‌زمان جواب می‌دهند یا پیام تکراری می‌آید | موتور ویندوز هنوز روشن است | بخش «تعارض با موتور ویندوز» در بخش ۸ |
