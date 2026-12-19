@@ -328,6 +328,23 @@ class WebConfig:
     port: int = 8765
     token: str = ""
     require_heartbeat: bool = True
+    # Bounded worker pool for the web console: a slow or hostile client must
+    # not be able to spawn unbounded threads on a 512 MB host.
+    max_workers: int = 8
+
+
+@dataclass(frozen=True)
+class HeavyWorkConfig:
+    """Heavy optional work stays off on a small host (512 MB / 35% CPU).
+
+    ``MPP_HEAVY_WORK=0`` turns off media downloader, image/story processing,
+    automatic group/membership sync ticks, automatic cloud sync and automatic
+    backups. Core forwarding and the panel stay on. The Windows engine keeps
+    full mode by default; ``start-panel.sh`` sets ``MPP_HEAVY_WORK=0`` unless
+    the owner sets it to 1 in the panel Variables.
+    """
+
+    enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -355,6 +372,7 @@ class AppConfig:
     cloud: CloudConfig = field(default_factory=CloudConfig)
     downloader: DownloaderConfig = field(default_factory=DownloaderConfig)
     web: WebConfig = field(default_factory=WebConfig)
+    heavy_work: HeavyWorkConfig = field(default_factory=HeavyWorkConfig)
 
 
 def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
@@ -399,6 +417,7 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
     canary = _section(data, "canary")
     cloud = _section(data, "cloud")
     dl = _section(data, "downloader")
+    heavy = _section(data, "heavy_work")
 
     proxy = ProxyConfig(
         enabled=_as_bool(px.get("enabled"), False),
@@ -427,7 +446,15 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
         data_dir = override_path if override_path.is_absolute() else (root / override_path).resolve()
     else:
         data_dir = root / "data"
-    db_url = os.environ.get("MPP_DB_URL") or db.get("url") or f"sqlite:///{data_dir.as_posix()}/mpp.db"
+    env_db_url = os.environ.get("MPP_DB_URL", "").strip()
+    if env_db_url:
+        db_url = env_db_url
+    elif data_override:
+        # The stable data directory moves the SQLite file with it even when
+        # settings.toml still has the repository-relative default URL.
+        db_url = f"sqlite:///{data_dir.as_posix()}/mpp.db"
+    else:
+        db_url = db.get("url") or f"sqlite:///{data_dir.as_posix()}/mpp.db"
     if db_url.startswith("sqlite:///"):
         raw_path = db_url[len("sqlite:///"):]
         if raw_path not in {"", ":memory:"} and not os.path.isabs(raw_path):
@@ -540,14 +567,52 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
                 if backup.get("dir")
                 else (data_dir / "backups" if data_override else root / "data" / "backups")
             ),
-            keep_daily=_as_int(backup.get("keep_daily"), 7),
-            keep_weekly=_as_int(backup.get("keep_weekly"), 4),
+            keep_daily=max(
+                1,
+                min(
+                    60,
+                    _as_int(
+                        os.environ.get("MPP_BACKUP_KEEP_DAILY"),
+                        _as_int(backup.get("keep_daily"), 7),
+                    ),
+                ),
+            ),
+            keep_weekly=max(
+                0,
+                min(
+                    52,
+                    _as_int(
+                        os.environ.get("MPP_BACKUP_KEEP_WEEKLY"),
+                        _as_int(backup.get("keep_weekly"), 4),
+                    ),
+                ),
+            ),
         ),
         logging=LoggingConfig(
             dir=root / str(log.get("dir", "logs")),
-            level=str(log.get("level", "INFO")),
-            max_bytes=_as_int(log.get("max_bytes"), 5_000_000),
-            backup_count=_as_int(log.get("backup_count"), 10),
+            level=str(
+                os.environ.get("MPP_LOG_LEVEL") or log.get("level", "INFO")
+            ).strip() or "INFO",
+            max_bytes=max(
+                250_000,
+                min(
+                    20_000_000,
+                    _as_int(
+                        os.environ.get("MPP_LOG_MAX_BYTES"),
+                        _as_int(log.get("max_bytes"), 5_000_000),
+                    ),
+                ),
+            ),
+            backup_count=max(
+                0,
+                min(
+                    20,
+                    _as_int(
+                        os.environ.get("MPP_LOG_BACKUP_COUNT"),
+                        _as_int(log.get("backup_count"), 10),
+                    ),
+                ),
+            ),
         ),
         bale_enabled=_as_bool(bale.get("enabled"), False),
         rubika_enabled=_as_bool(rubika.get("enabled"), False),
@@ -619,6 +684,12 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
             audio_format=str(dl.get("audio_format", "mp3") or "mp3").strip().lower(),
             keep_hours=max(1.0, _as_float(dl.get("keep_hours"), 12.0)),
         ),
+        heavy_work=HeavyWorkConfig(
+            enabled=_as_bool(
+                os.environ.get("MPP_HEAVY_WORK"),
+                _as_bool(heavy.get("enabled"), True),
+            ),
+        ),
         web=WebConfig(
             enabled=_as_bool(os.environ.get("MPP_WEB_ENABLED"), False),
             host=(os.environ.get("MPP_WEB_HOST") or "127.0.0.1").strip() or "127.0.0.1",
@@ -627,6 +698,10 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
             ),
             token=os.environ.get("MPP_WEB_TOKEN", "").strip(),
             require_heartbeat=_as_bool(os.environ.get("MPP_WEB_REQUIRE_HEARTBEAT"), True),
+            max_workers=max(
+                1,
+                min(32, _as_int(os.environ.get("MPP_WEB_MAX_WORKERS"), 8)),
+            ),
         ),
     )
 

@@ -140,6 +140,43 @@ def health_payload(
     return (200 if ok else 503), payload
 
 
+def cleanup_runtime_files(app: Any, *, max_age_seconds: float = 3600.0) -> dict[str, int]:
+    """Bounded housekeeping for a small host: temp files, downloads, backups.
+
+    Only disposable artefacts are removed. Queued work, messages, media rows,
+    audit logs and the database itself are never touched here.
+    """
+    result = {"temp": 0, "downloads": 0, "backups": 0, "stale_tmp": 0}
+    try:
+        result["temp"] = int(app.temp.cleanup(older_than_seconds=int(max_age_seconds)))
+    except Exception:  # noqa: BLE001 - cleanup must never block startup
+        log.warning("temp cleanup failed", exc_info=True)
+    try:
+        result["downloads"] = int(app.downloader.prune())
+    except Exception:  # noqa: BLE001
+        log.warning("download cleanup failed", exc_info=True)
+    try:
+        result["backups"] = int(app.backups.apply_retention())
+    except Exception:  # noqa: BLE001
+        log.warning("backup retention failed", exc_info=True)
+    cutoff = time.time() - max(60.0, float(max_age_seconds))
+    removed = 0
+    for folder in (app.config.data_dir, app.config.data_dir / "media"):
+        try:
+            entries = list(folder.glob("*.tmp"))
+        except OSError:
+            continue
+        for path in entries:
+            try:
+                if path.is_file() and path.stat().st_mtime < cutoff:
+                    path.unlink(missing_ok=True)
+                    removed += 1
+            except OSError:
+                continue
+    result["stale_tmp"] = removed
+    return result
+
+
 def _local_heartbeat(app: Any, stop: threading.Event) -> None:
     """Keep engine-alive.json fresh when the cloud hybrid loop is disabled."""
     path = app.config.data_dir / "engine-alive.json"
@@ -171,6 +208,13 @@ def serve_engine(config: AppConfig, *, live_confirmed: bool = False) -> int:
     # The default mutex name is the same one the local Windows engine uses, so
     # a hosted copy cannot share the machine with the live local install. The
     # override exists only for staging/tests on a separate data directory.
+    # Worker threads only need a small stack; the 8 MB Linux default is a large
+    # virtual reservation on a 512 MB host. Best-effort: the call is process-wide.
+    try:
+        if threading.stack_size() == 0:
+            threading.stack_size(512 * 1024)
+    except (ValueError, RuntimeError):
+        pass
     instance_name = (
         os.environ.get("MPP_SINGLE_INSTANCE_NAME", "").strip()
         or "Global\\MultiPlatformPublisher"
@@ -196,6 +240,12 @@ def serve_engine(config: AppConfig, *, live_confirmed: bool = False) -> int:
         app = App(config, live_confirmed=bool(live_confirmed))
         # Schema migrations ran in App.__init__; seeding and defaults run here.
         app.init_defaults()
+        try:
+            cleaned = cleanup_runtime_files(app)
+            if any(cleaned.values()):
+                log.info("startup cleanup removed %s", cleaned)
+        except Exception:  # noqa: BLE001 - cleanup is best-effort
+            log.warning("startup cleanup failed", exc_info=True)
         if not app.hybrid.enabled:
             local_heartbeat_thread = threading.Thread(
                 target=_local_heartbeat,
@@ -223,6 +273,7 @@ def serve_engine(config: AppConfig, *, live_confirmed: bool = False) -> int:
                 port=config.web.port,
                 access_token=token,
                 require_heartbeat=True,
+                max_workers=config.web.max_workers,
             )
             base_url = dashboard.start_background().rstrip("/")
             print(f"health: {base_url}/health", flush=True)

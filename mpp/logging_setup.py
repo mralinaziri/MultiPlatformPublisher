@@ -70,10 +70,35 @@ class RedactionFilter(logging.Filter):
         return True
 
 
+def prune_rotated_logs(log_dir, backup_count: int) -> int:
+    """Remove ``mpp.log.N`` files that exceed the configured rotation count.
+
+    A lower cap (for example after moving to a small host) must take effect at
+    once instead of waiting many rotations for old 5 MB files to age out.
+    """
+    removed = 0
+    limit = max(0, int(backup_count))
+    try:
+        candidates = list(log_dir.glob("mpp.log.*"))
+    except OSError:
+        return 0
+    for path in candidates:
+        suffix = path.name[len("mpp.log."):]
+        if not suffix.isdigit() or int(suffix) <= limit:
+            continue
+        try:
+            path.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 def configure_logging(level: str, log_dir, max_bytes: int, backup_count: int,
                       secrets: Iterable[str] = ()) -> RedactionFilter:
     global _ACTIVE_FILTER
     log_dir.mkdir(parents=True, exist_ok=True)
+    prune_rotated_logs(log_dir, backup_count)
     root = logging.getLogger()
     root.setLevel(getattr(logging, level.upper(), logging.INFO))
     for handler in list(root.handlers):
@@ -88,7 +113,8 @@ def configure_logging(level: str, log_dir, max_bytes: int, backup_count: int,
     root.addHandler(console)
 
     file_handler = logging.handlers.RotatingFileHandler(
-        log_dir / "mpp.log", maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8"
+        log_dir / "mpp.log", maxBytes=max(64_000, int(max_bytes)),
+        backupCount=max(0, int(backup_count)), encoding="utf-8", delay=True,
     )
     file_handler.setFormatter(
         logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s")

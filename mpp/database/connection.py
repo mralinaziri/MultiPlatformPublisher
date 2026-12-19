@@ -13,12 +13,18 @@ class Database:
 
     def __init__(self, url: str, echo: bool = False) -> None:
         self.url = url
-        self.engine: Engine = create_engine(
-            url,
-            echo=echo,
-            future=True,
-            connect_args={"check_same_thread": False} if url.startswith("sqlite") else {},
-        )
+        engine_kwargs: dict = {
+            "echo": echo,
+            "future": True,
+            "connect_args": {"check_same_thread": False} if url.startswith("sqlite") else {},
+        }
+        # File-backed SQLite pools are bounded (at most 10 connections): the
+        # engine is one asyncio loop, and short bursts of helper threads still
+        # fit. A 2 MiB page cache per connection keeps the total under 20 MB on
+        # a 512 MB host.
+        if url.startswith("sqlite") and ":memory:" not in url:
+            engine_kwargs.update(pool_size=4, max_overflow=6, pool_timeout=30)
+        self.engine: Engine = create_engine(url, **engine_kwargs)
         self._install_pragmas()
         self._session_factory = sessionmaker(bind=self.engine, expire_on_commit=False)
 
@@ -33,6 +39,10 @@ class Database:
             cursor.execute("PRAGMA synchronous=NORMAL")
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.execute("PRAGMA busy_timeout=10000")
+            # 2 MiB per connection (negative = KiB): explicit and bounded on
+            # a small panel.
+            cursor.execute("PRAGMA cache_size=-2048")
+            cursor.execute("PRAGMA temp_store=FILE")
             cursor.close()
 
     def init(self) -> None:

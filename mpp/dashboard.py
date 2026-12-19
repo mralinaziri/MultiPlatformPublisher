@@ -46,6 +46,54 @@ from .server import health_payload, is_loopback_host
 
 log = logging.getLogger(__name__)
 
+
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """Thread-per-request HTTP server with a hard worker cap.
+
+    A 512 MB host must not lose memory to a burst of idle or slow requests.
+    When every worker is busy, a new connection gets a fast 503 and is closed.
+    """
+
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 16
+
+    def __init__(self, server_address, handler, max_workers: int = 8) -> None:
+        self.max_workers = max(1, min(32, int(max_workers)))
+        self._worker_slots = threading.BoundedSemaphore(self.max_workers)
+        super().__init__(server_address, handler)
+
+    def process_request(self, request, client_address) -> None:  # type: ignore[no-untyped-def]
+        if not self._worker_slots.acquire(blocking=False):
+            try:
+                # Read the small pending request (with a short cap) so closing
+                # the socket does not send an RST that hides this 503.
+                request.settimeout(0.05)
+                try:
+                    request.recv(2048)
+                except OSError:
+                    pass
+                request.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Connection: close\r\nContent-Length: 0\r\n\r\n"
+                )
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._worker_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:  # type: ignore[no-untyped-def]
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._worker_slots.release()
+
+
 _LOGIN_MAX_FAILURES = 10
 _LOGIN_WINDOW_SECONDS = 300.0
 _LOGIN_PAGE = """<!doctype html>
@@ -1020,11 +1068,18 @@ class DashboardServer:
         *,
         access_token: str | None = None,
         require_heartbeat: bool = False,
+        max_workers: int | None = None,
     ) -> None:
         self.app = app
         self.host = host
         self.port = port
         self.require_heartbeat = bool(require_heartbeat)
+        if max_workers is None:
+            try:
+                max_workers = int(os.environ.get("MPP_WEB_MAX_WORKERS", "8"))
+            except ValueError:
+                max_workers = 8
+        self.max_workers = max(1, min(32, int(max_workers)))
         configured = (
             access_token
             if access_token is not None
@@ -1053,7 +1108,7 @@ class DashboardServer:
         self.instance_token = ""
         self.on_focus: Callable[[], dict[str, Any]] | None = None
         self.actual_port = int(port)
-        self._server: ThreadingHTTPServer | None = None
+        self._server: BoundedThreadingHTTPServer | None = None
         self._tasks: dict[str, dict[str, Any]] = {}
         self._tasks_lock = threading.Lock()
         self.login = TelegramLoginFlow(app.config, app.api_credentials)
@@ -1125,6 +1180,10 @@ class DashboardServer:
         server = self
 
         class Handler(BaseHTTPRequestHandler):
+            # A slow client must release its worker slot instead of holding
+            # a thread forever.
+            timeout = 15
+
             def _send(self, status: int, content_type: str, body: bytes,
                       extra: dict[str, str] | None = None) -> None:
                 self.send_response(status)
@@ -1958,8 +2017,13 @@ class DashboardServer:
 
         return Handler
 
+    def _make_server(self) -> BoundedThreadingHTTPServer:
+        return BoundedThreadingHTTPServer(
+            (self.host, self.port), self._handler(), max_workers=self.max_workers
+        )
+
     def serve_forever(self) -> None:
-        self._server = ThreadingHTTPServer((self.host, self.port), self._handler())
+        self._server = self._make_server()
         self.actual_port = int(self._server.server_address[1])
         print(f"dashboard: http://{self.host}:{self.actual_port}/", flush=True)
         # The token is never printed by default: printing it puts it in terminal
@@ -1979,7 +2043,7 @@ class DashboardServer:
 
     def start_background(self) -> str:
         """Start the server on a daemon thread and return its base URL."""
-        self._server = ThreadingHTTPServer((self.host, self.port), self._handler())
+        self._server = self._make_server()
         port = int(self._server.server_address[1])
         self.actual_port = port
         threading.Thread(
