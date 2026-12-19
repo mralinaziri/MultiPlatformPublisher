@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import html
 import json
 import logging
 import os
@@ -33,7 +34,7 @@ from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from sqlalchemy import func
 
@@ -41,8 +42,46 @@ from .app import App
 from .dashboard_ui import HTML  # rebuilt 18-panel operations console
 from .database import Account, Delivery, Destination
 from .database.clock import utcnow
+from .server import health_payload, is_loopback_host
 
 log = logging.getLogger(__name__)
+
+_LOGIN_MAX_FAILURES = 10
+_LOGIN_WINDOW_SECONDS = 300.0
+_LOGIN_PAGE = """<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ورود به پنل مدیریت MPP</title>
+<style>
+  body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0F172A;color:#F8FAFC;font-family:Tahoma,"Segoe UI",sans-serif}}
+  main{{width:min(380px,92vw);background:#1E293B;border:1px solid #334155;border-radius:16px;padding:26px}}
+  h1{{margin:0 0 8px;font-size:18px}} p{{margin:0 0 16px;color:#CBD5E1;font-size:12px;line-height:1.9}}
+  label{{display:block;font-size:12px;margin-bottom:6px;color:#E2E8F0}}
+  input{{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #475569;background:#0F172A;color:#F8FAFC;font-family:inherit;direction:ltr}}
+  button{{width:100%;margin-top:14px;padding:10px;border:0;border-radius:8px;background:#2563EB;color:#fff;font-weight:700;cursor:pointer;font-family:inherit}}
+  .err{{margin:0 0 12px;padding:8px 10px;border-radius:8px;background:#7F1D1D;color:#FEE2E2;font-size:12px}}
+</style>
+</head>
+<body>
+<main>
+  <h1>ورود به پنل مدیریت MPP</h1>
+  <p>توکن دسترسی را وارد کن. این توکن در متغیر محیطی <code>MPP_WEB_TOKEN</code> تنظیم می‌شود و در صفحه یا لاگ چاپ نمی‌شود.</p>
+  {error}
+  <form method="post" action="/login" autocomplete="off">
+    <label for="token">توکن دسترسی</label>
+    <input id="token" name="token" type="password" required autofocus>
+    <button type="submit">ورود</button>
+  </form>
+</main>
+</body>
+</html>"""
+
+
+def login_page(error: str = "") -> str:
+    block = f'<div class="err" role="alert">{html.escape(error)}</div>' if error else ""
+    return _LOGIN_PAGE.format(error=block)
 
 
 
@@ -973,11 +1012,38 @@ class DashboardServer:
 
     COOKIE_NAME = "mpp_session"
 
-    def __init__(self, app: App, host: str = "127.0.0.1", port: int = 8765) -> None:
+    def __init__(
+        self,
+        app: App,
+        host: str = "127.0.0.1",
+        port: int = 8765,
+        *,
+        access_token: str | None = None,
+        require_heartbeat: bool = False,
+    ) -> None:
         self.app = app
         self.host = host
         self.port = port
-        self.token = secrets.token_urlsafe(24)
+        self.require_heartbeat = bool(require_heartbeat)
+        configured = (
+            access_token
+            if access_token is not None
+            else os.environ.get("MPP_WEB_TOKEN", "")
+        )
+        self.access_token = str(configured or "").strip()
+        if not is_loopback_host(host) and not self.access_token:
+            raise ValueError(
+                "MPP_WEB_TOKEN is required when the web console binds to a "
+                "non-loopback address"
+            )
+        if self.access_token and len(self.access_token) < 16:
+            raise ValueError("MPP_WEB_TOKEN must be at least 16 characters")
+        # Loopback without a configured token keeps the original local-only
+        # flow (random session cookie set on first visit). Any non-loopback
+        # bind, or an explicit token, requires signing in at /login first.
+        self.token = self.access_token or secrets.token_urlsafe(24)
+        self._login_lock = threading.Lock()
+        self._login_failures: list[float] = []
         # The token is never rendered into the page: it is delivered once as an
         # HttpOnly cookie, so a screenshot or a shared HTML dump cannot leak it.
         app.register_secret(self.token)
@@ -1032,6 +1098,27 @@ class DashboardServer:
         with self._tasks_lock:
             return self._tasks.get(task_id)
 
+    # ---------------------------------------------------------- login guard
+
+    def login_blocked(self) -> bool:
+        now = time.time()
+        with self._login_lock:
+            self._login_failures = [
+                stamp for stamp in self._login_failures
+                if now - stamp < _LOGIN_WINDOW_SECONDS
+            ]
+            return len(self._login_failures) >= _LOGIN_MAX_FAILURES
+
+    def record_login_failure(self) -> None:
+        with self._login_lock:
+            self._login_failures.append(time.time())
+            if len(self._login_failures) > _LOGIN_MAX_FAILURES * 2:
+                self._login_failures = self._login_failures[-_LOGIN_MAX_FAILURES:]
+
+    def clear_login_failures(self) -> None:
+        with self._login_lock:
+            self._login_failures.clear()
+
     # ------------------------------------------------------------- handler
 
     def _handler(self):
@@ -1062,6 +1149,22 @@ class DashboardServer:
             def _json(self, payload: Any, status: int = 200) -> None:
                 body = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
                 self._send(status, "application/json; charset=utf-8", body)
+
+            def _html(self, status: int, page: str, extra: dict[str, str] | None = None) -> None:
+                self._send(
+                    status,
+                    "text/html; charset=utf-8",
+                    page.encode("utf-8"),
+                    extra,
+                )
+
+            def _login(self, status: int = 401, error: str = "") -> None:
+                self._html(status, login_page(error))
+
+            def _redirect(self, location: str, extra: dict[str, str] | None = None) -> None:
+                headers = {"Location": location}
+                headers.update(extra or {})
+                self._send(303, "text/plain; charset=utf-8", b"", headers)
 
             def _asset(self, name: str) -> None:
                 if name not in ASSET_NAMES:
@@ -1190,7 +1293,32 @@ class DashboardServer:
             def do_GET(self) -> None:
                 parsed = urlparse(self.path)
                 path = parsed.path
+                if path == "/health":
+                    status, payload = health_payload(
+                        server.app,
+                        require_heartbeat=server.require_heartbeat,
+                    )
+                    self._json(payload, status)
+                    return
+                if path == "/login":
+                    if not server.access_token or self._authorized():
+                        self._redirect("/")
+                    else:
+                        self._login(200)
+                    return
+                if path == "/logout":
+                    self._redirect(
+                        "/login" if server.access_token else "/",
+                        {
+                            "Set-Cookie": f"{server.COOKIE_NAME}=; Max-Age=0; "
+                            "HttpOnly; SameSite=Strict; Path=/"
+                        },
+                    )
+                    return
                 if path == "/":
+                    if server.access_token and not self._authorized():
+                        self._login(401)
+                        return
                     body = HTML.encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1221,6 +1349,9 @@ class DashboardServer:
                     self._asset(path.rsplit("/", 1)[-1].removesuffix(".png"))
                     return
                 if path == "/metrics":
+                    if server.access_token and not self._authorized():
+                        self._json({"error": "forbidden"}, 403)
+                        return
                     self._send(
                         200,
                         "text/plain; charset=utf-8",
@@ -1769,6 +1900,34 @@ class DashboardServer:
 
             def do_POST(self) -> None:
                 path = urlparse(self.path).path
+                if path == "/login":
+                    # Login is guarded by the secret token itself, so an opaque
+                    # Origin (privacy browsers / no-referrer) is safe here.
+                    if server.login_blocked():
+                        self._login(429, "تلاش‌های ناموفق زیاد بود؛ چند دقیقه بعد دوباره امتحان کن.")
+                        return
+                    if not server.access_token:
+                        self._redirect("/")
+                        return
+                    try:
+                        length = min(int(self.headers.get("Content-Length", "0") or 0), 4096)
+                        raw = self.rfile.read(length).decode("utf-8", "replace")
+                    except (TypeError, ValueError):
+                        raw = ""
+                    supplied = (parse_qs(raw).get("token") or [""])[0].strip()
+                    if supplied and hmac.compare_digest(supplied, server.access_token):
+                        server.clear_login_failures()
+                        self._redirect(
+                            "/",
+                            {
+                                "Set-Cookie": f"{server.COOKIE_NAME}={server.token}; "
+                                "HttpOnly; SameSite=Strict; Path=/"
+                            },
+                        )
+                    else:
+                        server.record_login_failure()
+                        self._login(401, "توکن دسترسی درست نیست.")
+                    return
                 if not path.startswith("/api/"):
                     self._json({"error": "not found"}, 404)
                     return

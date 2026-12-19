@@ -315,6 +315,22 @@ class DownloaderConfig:
 
 
 @dataclass(frozen=True)
+class WebConfig:
+    """Optional HTTP console + /health endpoint for a hosted engine.
+
+    The web server is off for the normal Windows engine. ``mpp serve`` (and
+    the panel start script) turns it on. A non-loopback bind requires a token
+    (``MPP_WEB_TOKEN``); /health never needs it and never exposes secrets.
+    """
+
+    enabled: bool = False
+    host: str = "127.0.0.1"
+    port: int = 8765
+    token: str = ""
+    require_heartbeat: bool = True
+
+
+@dataclass(frozen=True)
 class AppConfig:
     root: Path
     data_dir: Path
@@ -338,6 +354,7 @@ class AppConfig:
     canary: CanaryConfig = field(default_factory=CanaryConfig)
     cloud: CloudConfig = field(default_factory=CloudConfig)
     downloader: DownloaderConfig = field(default_factory=DownloaderConfig)
+    web: WebConfig = field(default_factory=WebConfig)
 
 
 def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
@@ -404,7 +421,12 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
         # [telegram] proxy_url still wins so an existing config is unchanged.
         configured_proxy = telegram_proxy_url(proxy)
 
-    data_dir = root / "data"
+    data_override = os.environ.get("MPP_DATA_DIR", "").strip()
+    if data_override:
+        override_path = Path(data_override).expanduser()
+        data_dir = override_path if override_path.is_absolute() else (root / override_path).resolve()
+    else:
+        data_dir = root / "data"
     db_url = os.environ.get("MPP_DB_URL") or db.get("url") or f"sqlite:///{data_dir.as_posix()}/mpp.db"
     if db_url.startswith("sqlite:///"):
         raw_path = db_url[len("sqlite:///"):]
@@ -513,7 +535,11 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
         ),
         backup=BackupConfig(
             enabled=_as_bool(backup.get("enabled"), True),
-            dir=root / str(backup.get("dir", "data/backups")),
+            dir=(
+                root / str(backup["dir"])
+                if backup.get("dir")
+                else (data_dir / "backups" if data_override else root / "data" / "backups")
+            ),
             keep_daily=_as_int(backup.get("keep_daily"), 7),
             keep_weekly=_as_int(backup.get("keep_weekly"), 4),
         ),
@@ -592,6 +618,15 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
             timeout_seconds=max(5.0, _as_float(dl.get("timeout_seconds"), 60.0)),
             audio_format=str(dl.get("audio_format", "mp3") or "mp3").strip().lower(),
             keep_hours=max(1.0, _as_float(dl.get("keep_hours"), 12.0)),
+        ),
+        web=WebConfig(
+            enabled=_as_bool(os.environ.get("MPP_WEB_ENABLED"), False),
+            host=(os.environ.get("MPP_WEB_HOST") or "127.0.0.1").strip() or "127.0.0.1",
+            port=_as_int(
+                os.environ.get("MPP_WEB_PORT") or os.environ.get("PORT"), 8765
+            ),
+            token=os.environ.get("MPP_WEB_TOKEN", "").strip(),
+            require_heartbeat=_as_bool(os.environ.get("MPP_WEB_REQUIRE_HEARTBEAT"), True),
         ),
     )
 

@@ -148,6 +148,15 @@ async def _run_app(app: App) -> None:
         task.cancel()
 
 
+def cmd_serve(args, config: AppConfig) -> int:
+    """Hosted mode: Telegram engine + web console + /health in one process."""
+    from .server import serve_engine
+
+    return serve_engine(
+        config, live_confirmed=bool(getattr(args, "confirm_live", False))
+    )
+
+
 def cmd_autostart(args, config: AppConfig) -> int:
     """Start the bot hidden at Windows login (current user, no admin)."""
     from .security import autostart
@@ -2695,6 +2704,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="explicitly allow REAL sends in this process (required when mock_mode=false)",
     )
     run.set_defaults(func=cmd_run)
+    serve = sub.add_parser(
+        "serve",
+        help="hosted mode: engine + web console + /health in one process",
+    )
+    serve.add_argument(
+        "--confirm-live",
+        action="store_true",
+        help="explicitly allow REAL sends in this process (required when mock_mode=false)",
+    )
+    serve.set_defaults(func=cmd_serve)
     _jsonable(sub.add_parser("status", help="show status")).set_defaults(func=cmd_status)
 
     auto = sub.add_parser(
