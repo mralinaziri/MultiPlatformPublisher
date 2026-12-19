@@ -273,10 +273,15 @@ def test_config_reads_data_dir_and_web_env_only_from_environment(tmp_path, monke
 
 def test_config_defaults_to_sqlite_under_data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("MPP_DATA_DIR", str(tmp_path / "stable-data"))
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "settings.toml").write_text(
+        '[database]\nurl = "sqlite:///data/mpp.db"\n', encoding="utf-8"
+    )
     config = load_config(root=tmp_path)
     assert config.db.url.startswith("sqlite:///")
     assert config.db.url.endswith("/stable-data/mpp.db")
     assert config.data_dir == (tmp_path / "stable-data").resolve()
+    assert "data/mpp.db" not in config.db.url.replace("stable-data", "")
 
 
 def test_fresh_empty_database_migrates_and_seeds(tmp_path, monkeypatch):
