@@ -240,6 +240,18 @@ pre-commit hook و CI اجرا می‌شود.
 
 ---
 
+## ADR-012 — سرور واحد میزبان (`mpp serve`) با `/health` و ورود توکنی
+
+**زمینه.** روی هاست پایتونی لینوکس، پنل فقط یک Start Command اجرا می‌کند و SSH/systemd نیست. مسیر قبلی (`mpp run`) فقط موتور بود؛ وب‌پنل جدا و روی loopback بود، `/health` نداشت و `/` بدون احراز هویت کوکی مدیریتی می‌داد.
+
+**تصمیم.** `mpp serve --confirm-live` یک پروسه است: `SingleInstance` → `App` (مهاجرت در `__init__`) → `init_defaults()` → `DashboardServer` + موتور. `/health` عمومی و بدون راز است؛ DB خراب یا heartbeat کهنه/stalled → 503. bind غیرلوکال فقط با `MPP_WEB_TOKEN` (حداقل ۱۶ نویسه) و ورود از `/login` ممکن است؛ `/api/*` و `/metrics` توکن می‌خواهند. DB برنامه SQLite می‌ماند و انتخاب Database پنل استفاده نمی‌شود. `start-panel.sh` نقش supervisor را با backoff دارد و `mpp.service` همان فرمان را با `Restart=always` اجرا می‌کند. `mpp run` ویندوزی دست‌نخورده ماند.
+
+**وضعیت پیاده‌سازی.** TESTED (تست خودکار + Docker لینوکسی + مرورگر واقعی + ارسال/حذف واقعی تلگرام)؛ اجرای روی هاست واقعی مالک: BLOCKED تا آپلود مالک.
+
+**پیامدها.** ✅ یک Start Command برای worker، پنل و سلامت. ✅ پنل عمومی بدون توکن بسته است. ⚠️ توکن وب باید در Variables پنل نگهداری شود. ⚠️ مهاجرت به PostgreSQL انجام نشد و DB پنل بی‌استفاده است (T-032).
+
+---
+
 ## قالب افزودن تصمیم تازه
 
 ```markdown

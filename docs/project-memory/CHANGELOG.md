@@ -5,6 +5,20 @@
 
 ---
 
+## [Unreleased] — ۲۰۲۶-۱۲-۱۹
+
+### Added — استقرار روی هاست پایتونی لینوکس با `mpp serve`
+
+- **چرا:** پنل هاست مالک فقط Runtime (Python) و Database (MongoDB/MariaDB/PostgreSQL/Redis) و Name می‌پرسد و باید بدون SSH/systemd، ربات فوروارد و پنل مدیریت و `/health` همیشه بالا بمانند. مسیر قبلی فقط موتور را بالا می‌آورد، `/health` نداشت و `/` بدون ورود کوکی مدیریتی می‌داد.
+- **سرور واحد:** `mpp/server.py` + فرمان `python -m mpp serve --confirm-live`: یک پروسه شامل موتور/worker، پنل وب/API و `/health`. `SingleInstance` و `init_defaults()` حفظ شدند. `/health` عمومی است و فقط `ok/status/version/database/engine/time` برمی‌گرداند؛ DB خراب یا heartbeat کهنه/stalled → 503. اگر حلقهٔ ابری خاموش باشد یک heartbeat محلی `engine-alive.json` را تازه نگه می‌دارد.
+- **امنیت وب:** bind غیرلوکال بدون `MPP_WEB_TOKEN` (حداقل ۱۶ نویسه) خطا می‌دهد. `/login` توکن را با مقایسهٔ constant-time می‌پذیرد، کوکی `HttpOnly; SameSite=Strict` می‌دهد و بعد از ۱۰ تلاش ناموفق در ۵ دقیقه 429 برمی‌گرداند. `/api/*` و `/metrics` در حالت توکن‌دار محافظت می‌شوند؛ مسیر loopback بدون توکن برای سازگاری محلی حفظ شد. `Origin: null` برای فرم ورود مجاز است (توکن خودش راز است).
+- **مسیر داده و DB:** `MPP_DATA_DIR` اضافه شد و بکاپ پیش‌فرض کنار همان داده می‌رود. DB همان SQLite است؛ `start-panel.sh` مسیر `MPP_DB_URL` را روی SQLite ثابت می‌کند و DB انتخابی پنل (پیشنهاد: PostgreSQL) استفاده نمی‌شود.
+- **پنل/لینوکس:** `deploy/panel/start-panel.sh` اکنون supervisor با backoff و هندل SIGTERM/SIGINT دارد، راز را از env پنل یا `.env` می‌خواند، `--confirm-live` را با `mpp serve` اجرا می‌کند و ورودی غیرلوکال بدون توکن را رد می‌کند. `mpp.service` همان `serve` را با `Restart=always` اجرا می‌کند. `install.sh` بسته‌های پین‌شده را نصب می‌کند. `requirements.txt` ریشه و `deploy/panel/requirements.txt` یکسان و پین‌شده (۱۸ بستهٔ runtime) شدند. `.env.example` و `deploy/linux/mpp.env.example` متغیرهای تازه را بدون مقدار واقعی توضیح می‌دهند. `docs/DEPLOY_LINUX_FA.md` بخش ۰ برای پنل پایتونی اضافه شد. `start-panel.sh` فایل `mpp-key-escrow.json` را هم کنار پوشهٔ برنامه و هم داخل آن پیدا می‌کند. بستهٔ نهایی روی Desktop با SHA-256 `865eb1a7…` بازسازی شد؛ روی Desktop مالک `mpp-key-escrow.json` و `mpp-key-escrow-passphrase.txt` ساخته شد (اثر انگشت کلید `8ec2528214857245`، همهٔ ۷ توکن ربات دیتابیس زنده با آن رمزگشایی شدند).
+- **تست‌ها (واقعی):** `pytest tests/test_hosted_server.py tests/test_linux_deploy.py tests/test_dashboard_ui_18_panels.py -q` → **۳۳ passed**؛ Docker لینوکسی با `python:3.12` standalone on Debian/glibc: build موفق، `start-panel.sh` واقعی اجرا شد، `/health` → 200، `/` بدون توکن 401، ورود 303، `/` و `/api/console` با کوکی 200، کشتن `-9` پروسهٔ فرزند → لاگ `restarting in 5s` و `/health` دوباره 200، `docker stop` → خروج تمیز؛ مرورگر واقعی Chrome (CDP): ورود، ۱۴ گروه منو، ۳۰ پنل، ۹ API خواندنی 200، بدون خطای کنسول جز 401 اولیهٔ صفحهٔ ورود؛ تلگرام واقعی: `@alinaziribot` ادمین کانال «اتـو آریـا» (`-1002201010057`)، `sendMessage` پیام ۱۱۲۹ موفق و `deleteMessage` موفق؛ کپی DB زنده: pending صفر، ۴۰٬۵۷۷ ردیف بدون تغییر؛ نصب venv تمیز از `requirements.txt` موفق. `ruff check .` پاس. نتیجهٔ کامل `pytest tests -q` → **exit 0** (۱۱۵۵ تست جمع‌آوری شد؛ خطای تست صفر). اجرای اول این مجموعه هنگام ری‌استارت Runner قطع شد و در ۱۳:۲۱ از نو اجرا شد.
+- **تست‌نشده:** اجرای واقعی روی پنل هاست علی، فوروارد کامل از صف روی لینوکس، و `/health` روی موتور محلی قدیمی بدون ری‌استارت (K-115).
+
+---
+
 ## [Unreleased] — ۲۰۲۶-۱۲-۱۷
 
 ### Added — بستهٔ سبک و اسکریپت استارت برای پنل هاست Pterodactyl
