@@ -7,6 +7,33 @@
 
 ## [Unreleased] — ۲۰۲۶-۱۲-۱۹
 
+### Added — حالت سبک سرور (`MPP_HEAVY_WORK`) و انتقال کارهای سنگین به کامپیوتر مالک
+
+- **چرا:** مالک خواست سرور ۵۱۲MB فقط فوروارد سبک و پنل را همیشه روشن نگه دارد و کارهای سنگین وقتی کامپیوتر خودش روشن است انجام شوند.
+- **کنترل:** `HeavyWorkConfig` در `mpp/config.py` با `MPP_HEAVY_WORK` (پیش‌فرض `True` برای ویندوز/تست؛ `start-panel.sh` پیش‌فرض `0` می‌گذارد). `mpp doctor` فیلد `heavy_work` را نشان می‌دهد و شروع موتور خط `heavy work is off (MPP_HEAVY_WORK=0)` را در لاگ می‌نویسد.
+- **فهرست دقیق کارهای سنگین و کنترل در حالت `MPP_HEAVY_WORK=0`:**
+  1. **دانلود مدیا و آپلود فایل دانلودشده** (`/dl`, `/mp3`, لینک مستقیم/سایت با yt-dlp/ffmpeg) — `MediaDownloader.fetch` با `DownloadError` و پیام فارسی روشن رد می‌شود؛ فایلی نوشته نمی‌شود. با `MPP_HEAVY_WORK=1` روشن.
+  2. **پردازش تصویر و ساخت استوری ۹:۱۶** (Pillow/ffmpeg، کارت متنی، تغییر اندازه) — `DeliveryManager` استوری را به `needs_manager_review` با کد `HEAVY_WORK_DISABLED` می‌برد و `transform_media` پلتفرم‌ها `heavy-work-disabled` برمی‌گرداند. فوروارد معمولی عکس/ویدیو دست‌نخورده است.
+  3. **همگام‌سازی خودکار گروه/عضویت** — `onboarding.verify_due`، `cooperation_health.tick`، `_cooperation_phase5_tick` و `run_auto_recheck` از حلقه‌های نگهداری رد می‌شوند؛ کارهای دستی پنل/CLI همچنان کار می‌کنند.
+  4. **همگام‌سازی خودکار ابر** — `HybridEngine._schedule_sync` (آینه‌داده و ثبت webhook) اجرا نمی‌شود؛ heartbeat و دریافت/اجرای کارهای صف ابری روشن می‌مانند.
+  5. **بکاپ خودکار** — `App.maybe_auto_backup` در شروع و حلقهٔ نگهداری `None` برمی‌گرداند؛ بکاپ دستی پنل/CLI و پاک‌سازی بکاپ قدیمی روشن می‌مانند.
+- **همیشه روشن:** دریافت پست کانال، صف و فوروارد هسته (شامل پیوست رسانه‌ای)، پنل وب، `/health`، prune محدود، پاک‌سازی موقت/دانلود/bکاپ قدیمی.
+- **هیچ قابلیتی حذف نشد:** همهٔ موارد بالا با یک متغیر `MPP_HEAVY_WORK=1` در Variables پنل برمی‌گردند. مستندات در `docs/DEPLOY_LINUX_FA.md` (بخش «حالت سبک»)، K-121 در `KNOWN_ISSUES.md` و ADR-014 در `ARCHITECTURE_DECISIONS.md` ثبت شد.
+- **تست‌های تازه در `tests/test_hosted_optimizations.py`:** `test_heavy_work_defaults_on_and_env_can_disable_it`، `test_media_downloader_is_blocked_in_light_mode`، `test_story_image_processing_is_disabled_in_light_mode`، `test_hybrid_auto_sync_is_skipped_in_light_mode`، `test_auto_backup_is_skipped_in_light_mode` و به‌روزرسانی تست اسکریپت پنل برای `MPP_HEAVY_WORK=0` — همه پاس. تست هدفمند `tests/test_hosted_optimizations.py tests/test_downloader.py tests/test_platform_engines.py tests/test_hybrid_engine.py tests/test_cooperation_module.py` → ۸۰ تست پاس (exit 0). بوت از بستهٔ نهایی Desktop با `MPP_HEAVY_WORK=0` روی DB خالی → `/health` 200 و لاگ `heavy work is off (MPP_HEAVY_WORK=0)` دیده شد.
+- **نتیجهٔ تست نهایی:** `pytest tests -q` کامل → **۱٬۱۶۹ تست، exit 0** (لاگ واقعی: `C:/Users/ali/AppData/Local/Temp/mpp-full-pytest-final.log`)؛ `ruff check .` → `All checks passed!` (exit 0)؛ `bash -n deploy/panel/start-panel.sh` → exit 0؛ `git diff --check` → exit 0؛ اسکن Secret روی worktree و staged پاک.
+
+### Changed — بهینه‌سازی برای Wispbyte (۵۱۲MB رم / ۱GB دیسک / ۳۵٪ CPU)
+
+- **چرا:** پلن رایگان مالک منابع محدودی دارد؛ پنل وب برای هر درخواست thread بی‌سقف می‌ساخت، استخر SQLite تا ۱۵ اتصال داشت، لاگ/بکاپ سقف عملی نداشتند و کد خروج OOM فقط «exited» لاگ می‌شد.
+- **پنل وب:** `BoundedThreadingHTTPServer` با سقف worker (پیش‌فرض ۸، در `start-panel.sh` عدد ۶) و timeout ۱۵ ثانیه؛ درخواست اضافه `503` می‌گیرد. `MPP_WEB_MAX_WORKERS` در config اضافه شد.
+- **SQLite:** برای فایل `pool_size=4, max_overflow=6, pool_timeout=30` (حداکثر ۱۰ اتصال؛ تست همزمانی ۶ درخواستی `test_concurrent_requests_never_share_a_group` هم پاس می‌شود)، `PRAGMA cache_size=-2048` و `temp_store=FILE`؛ حافظهٔ کش هر اتصال ۲MiB و حداکثر ۲۰MB.
+- **لاگ/بکاپ/موقت:** `MPP_LOG_LEVEL`، `MPP_LOG_MAX_BYTES`، `MPP_LOG_BACKUP_COUNT`، `MPP_BACKUP_KEEP_DAILY`، `MPP_BACKUP_KEEP_WEEKLY` با clamp اضافه شدند. `configure_logging` با `delay=True` و `prune_rotated_logs` فایل‌های `mpp.log.N` اضافی را پاک می‌کند. `cleanup_runtime_files` در شروع `serve` فایل‌های موقت/دانلود قدیمی، `.tmp` قدیمی و بکاپ‌های اضافی را پاک می‌کند؛ `App._maintenance_loop` هم `downloader.prune` را صدا می‌زند.
+- **`start-panel.sh`:** `MALLOC_ARENA_MAX=2`، `MALLOC_TRIM_THRESHOLD_`، محدودکردن `OMP/OPENBLAS/MKL/NUMEXPR_NUM_THREADS=1`، `PYTHONDONTWRITEBYTECODE=1`، `ulimit -c 0`، سقف‌های لاگ/بکاپ/worker، خواندن پورت از `SERVER_PORT` علاوه بر `PORT`، و پیام/ری‌استارت مشخص برای کد ۱۳۷ (OOM/SIGKILL). `MPP_DATA_DIR` حالا مسیر SQLite را هم جابه‌جا می‌کند مگر `MPP_DB_URL` صریح باشد.
+- **بسته:** `make_server_bundle.py --profile panel` کد `mpp/studio` و `mpp/admin/desktop.py` را حذف می‌کند؛ `banner.png` از ۱٫۴۹MB به ۳۳۷KB فشرده شد. بستهٔ نهایی Desktop: **۴٬۱۶۸٬۹۰۷ بایت (۴٫۰MB)، ۲۳۵ فایل، استخراج ۱۴MB، SHA-256 `a7e15a9989178bdcaf3fa80f90756131a02e189d4ee035eaf71c52084c595c9c`**.
+- **مستندات:** بخش ۰ `docs/DEPLOY_LINUX_FA.md` برای Wispbyte قدم‌به‌قدم شد (Files/Extract/escrow/Start Command/Variables/ADDRESS و پورت/سلامت/محدودیت‌ها) و خطر ارسال دوباره در K-118 و راهنما نوشته شد؛ ADR-013 اضافه شد.
+- **تست‌های واقعی:** `tests/test_hosted_optimizations.py` (۹ تست جدید: env/clamp، prune لاگ، چرخش محدود، SQLite pool/cache، سقف worker و 503، cleanup، اسکریپت، حذف studio/desktop از بسته) → **۹ passed**؛ تست‌های هدفمند هاست/لینوکس → passed. کانتینر واقعی Docker (Debian/glibc + Python 3.12.16) با `--memory=512m --memory-swap=512m --cpus=0.35`: `/health` 200، `/` بدون کوکی 401، ورود 303، پنل/API 200، کل کانتینر بی‌کار **۱۰۰–۱۰۸MiB/۵۱۲MiB**، Python **۸۴MiB RSS / ۷ thread**، CPU بی‌کار **۰٫۱۶–۰٫۲۳٪**، `/app` **۹۵MB**؛ `kill -9` فرزند → لاگ `code 137, likely the memory limit` و ری‌استارت ۵ ثانیه → `/health` دوباره 200؛ `docker stop` → خروج تمیز. بوت از داخل بستهٔ Desktop روی DB خالی → `/health` 200. چرخهٔ mock در همان پروسه: ۸۲٫۷→۸۴٫۳MB و تحویل `published` با `remote_id`.
+- **تست‌نشده:** Wispbyte واقعی، کانتینر با DB زنده/تلگرام واقعی، تست فوروارد از صف. موتور محلی و Task Scheduler دست‌نخورده ماندند. `pytest tests -q` کامل → ۱٬۱۶۹ تست، exit 0؛ `ruff check .` و `bash -n` پاس.
+
 ### Added — استقرار روی هاست پایتونی لینوکس با `mpp serve`
 
 - **چرا:** پنل هاست مالک فقط Runtime (Python) و Database (MongoDB/MariaDB/PostgreSQL/Redis) و Name می‌پرسد و باید بدون SSH/systemd، ربات فوروارد و پنل مدیریت و `/health` همیشه بالا بمانند. مسیر قبلی فقط موتور را بالا می‌آورد، `/health` نداشت و `/` بدون ورود کوکی مدیریتی می‌داد.
