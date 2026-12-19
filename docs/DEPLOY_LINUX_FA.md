@@ -9,6 +9,76 @@
 - **VPS/سرور لینوکسی با SSH و systemd** — بخش‌های ۱ تا ۷ و ۹ (`deploy/linux/`).
 - **پنل هاست Pterodactyl بدون SSH/systemd** (مثل پلن Node مالک با ۵۱۲MB رم و ۱GB دیسک) — بخش ۸ (`deploy/panel/`).
 
+---
+
+## ۰. پنل هاست پایتونی — راه سریع (Runtime / Database / Name)
+
+اگر پنل فقط **Runtime**، **Database** و **Name** می‌پرسد، همین جدول را پر کن:
+
+| فیلد پنل | مقدار | چرا |
+|---|---|---|
+| Runtime | **Python 3.12** (یا 3.11) | برنامه Python 3.11+ می‌خواهد؛ `start-panel.sh` هم پایتون محلی می‌سازد |
+| Database | **PostgreSQL** | انتخاب پنل اجباری است، ولی برنامه فقط SQLite دارد. PostgreSQL را انتخاب کن تا بعداً مهاجرت SQLAlchemy ساده‌تر باشد؛ **به آن وصل نمی‌شویم** و داده‌ای داخلش نمی‌رود |
+| Name | هر نامی، مثلاً `mpp-forwarder` | فقط برچسب پنل است |
+
+> **دیتابیس برنامه عوض نمی‌شود:** همیشه SQLite در `MPP_DATA_DIR/mpp.db` (پیش‌فرض `data/mpp.db`) است. `start-panel.sh` مسیر `MPP_DB_URL` را روی همین SQLite ثابت می‌کند و متغیرهای DB پنل (مثل `DATABASE_URL`) را نادیده می‌گیرد. `MPP_DB_URL` را در پنل ست نکن.
+
+### فایل‌هایی که آپلود می‌شوند
+
+1. `mpp-panel-bundle.tar.gz` — بستهٔ سبک ساخته‌شده با `scripts/linux/make_server_bundle.py --profile panel` (کد، `requirements.txt` پین‌شده، `deploy/`، تنظیمات direct، دیتابیس سازگار و `.env` ابر).
+2. `mpp-key-escrow.json` — فقط اگر `MPP_MASTER_KEY` را در Variables پنل وارد نمی‌کنی. فایل escrow با `mpp.exe key-export` روی ویندوز ساخته می‌شود. روی Desktop مالک، فایل `mpp-key-escrow-passphrase.txt` گذرواژهٔ همین فایل را دارد؛ آن را فقط در `MPP_ESCROW_PASSPHRASE` پنل (موقت) وارد کن و بعد هر دو فایل را پاک کن.
+
+بستهٔ `mpp-panel-bundle.tar.gz` را در File Manager پنل (پوشهٔ اصلی، معمولاً `/home/container`) آپلود کن، روی آن **Unarchive** بزن و بعد فایل tar.gz را حذف کن. اگر پوشهٔ `app/` ساخته شد، `mpp-key-escrow.json` را **داخل همان پوشهٔ `app/`** آپلود کن (کنار `.env`؛ اسکریپت نسخهٔ کنار پوشه را هم پیدا می‌کند) و Start Command را با `app/` بنویس.
+
+### Start Command دقیق
+
+```bash
+bash deploy/panel/start-panel.sh
+```
+
+(اگر محتوا داخل پوشهٔ `app/` است: `bash app/deploy/panel/start-panel.sh`)
+
+این اسکریپت در هر Start: Python/venv و وابستگی‌های پین‌شده را آماده می‌کند، `settings.toml` را direct می‌کند، `mpp serve --confirm-live` را اجرا می‌کند (موتور ربات + پنل وب + `/health` در یک پروسه) و اگر پروسه کرش کند با backoff دوباره بالا می‌آورد. پنل هم خودش بعد از خروج اسکریپت دوباره Start می‌زند.
+
+> اگر دیتابیس **خالی و تازه** باشد، فوروارد واقعی تا تأیید مالک متوقف است (پیام `publication is paused until the manager approves the first real run`). در آن حالت در پنل مدیریت دکمهٔ Arm را بزن یا در کنسول `MPP_ROOT=/app .venv/bin/python -m mpp arm` را اجرا کن. بستهٔ انتقالی دیتابیس زندهٔ ویندوز از قبل armed است و این مرحله لازم ندارد.
+
+### متغیرهایی که در Variables پنل ست می‌شوند (فقط نام؛ مقدار واقعی را در پنل وارد کن)
+
+| متغیر | مقدار لازم | توضیح |
+|---|---|---|
+| `MPP_WEB_TOKEN` | یک رشتهٔ تصادفی حداقل ۱۶ نویسه | **اجباری** برای پنل وب روی آدرس عمومی؛ ورود به `/` با همین توکن است و هیچ‌وقت چاپ نمی‌شود |
+| `MPP_MASTER_KEY` | ۶۴ نویسه hex | کلید اصلی؛ جایگزین escrow. اگر ست شود، فایل escrow لازم نیست |
+| `MPP_CLOUD_URL` | آدرس Worker | همان مقدار ویندوز (در `.env` بسته هم هست) |
+| `MPP_ENGINE_SECRET` | راز موتور | همان مقدار ویندوز |
+| `MPP_CLOUD_ADMIN_TOKEN` | توکن مدیر ابر | همان مقدار ویندوز |
+| `MPP_DATA_DIR` | مثلاً `/home/container/data` | اختیاری؛ مسیر پایدار داده، رسانه و بکاپ |
+| `MPP_WEB_HOST` | `0.0.0.0` | اختیاری؛ پیش‌فرض اسکریپت همین است |
+| `MPP_WEB_PORT` | خالی = `PORT` پنل یا `8765` | فقط اگر پورت پنل را دستی می‌دهی |
+| `MPP_WEB_ENABLED` | `1` (یا `0` برای خاموش‌کردن وب) | اختیاری |
+| `MPP_TELEGRAM_PROXY` | خالی | سرور خارج از ایران مستقیم وصل می‌شود |
+
+`MPP_DB_URL`، `DATABASE_URL` و هر متغیر دیتابیس دیگر پنل را ست نکن. `MPP_ESCROW_PASSPHRASE` فقط اگر Import خودکار escrow در کنسول ممکن نبود، موقتاً ست می‌شود و بعد حذف می‌شود.
+
+### بررسی سالم بودن
+
+- در کنسول پنل خطوط `health: http://.../health`، `dashboard: http://.../`، `hybrid engine started` و `cloud sync ok` را ببین.
+- `/health` نیازی به توکن ندارد و باید `200` با `"ok": true` بدهد (از داخل کنسول: `curl -s http://127.0.0.1:${PORT:-8765}/health`؛ اگر پنل آدرس عمومی می‌دهد: `https://<آدرس-پنل>/health`). اگر `503` بود، `status` را بخوان: `engine_heartbeat_stale` یعنی موتور هنوز heartbeat ننوشته یا گیر کرده؛ `database_unavailable` یعنی دیتابیس خراب است.
+- پنل مدیریت: آدرس عمومی پنل را در مرورگر باز کن، توکن `MPP_WEB_TOKEN` را در صفحهٔ ورود وارد کن. بدون توکن، `/` و `/api/*` و `/metrics` دسترسی نمی‌دهند.
+- فایل `data/engine-alive.json`: باید `"stalled": false` و `updated_at` تازه باشد. لاگ کامل: `logs/mpp.log`.
+- در تلگرام از حساب مالک به `@alinaziribot` دستور `/help` بفرست.
+
+### بکاپ روی پنل
+
+- بکاپ خودکار/دستی برنامه در `data/backups/` (یا `MPP_DATA_DIR/backups/`) ساخته می‌شود؛ فایل‌های `*.db` و `*.enc` آن را دوره‌ای از File Manager پنل دانلود کن.
+- قبل از هر آپدیت، کل پوشهٔ `data/` (دیتابیس + `media` + `branding` + `engine-id.txt`) و `.env` را دانلود کن. بدون `MPP_MASTER_KEY` یا escrow، توکن‌های رمزنگاری‌شدهٔ داخل دیتابیس خوانده نمی‌شوند.
+- روی VPS با systemd، بکاپ روزانه در `/var/backups/mpp` ساخته می‌شود (بخش ۶).
+
+### نکتهٔ امنیتی پنل وب
+
+قبلاً `/` بدون ورود کوکی مدیریتی می‌داد. الان اگر `MPP_WEB_TOKEN` تنظیم باشد، `/` اول صفحهٔ ورود نشان می‌دهد و کوکی فقط بعد از توکن درست ست می‌شود. `start-panel.sh` روی آدرس غیرلوکال بدون توکن بالا نمی‌آید. توکن را در چت، اسکرین‌شات یا لاگ نفرست.
+
+---
+
 بستهٔ استقرار در این پوشه‌هاست:
 
 | فایل | کار |
@@ -342,8 +412,9 @@ bash deploy/panel/start-panel.sh
    به‌صورت خودکار آن را وارد می‌کند. اگر کنسول پنل اجازهٔ پرسیدن گذرواژه را نداد،
    متغیر موقت `MPP_ESCROW_PASSPHRASE` را در Variables پنل بگذارید، یک بار Start
    بزنید و بعد حذفش کنید.
-5. موتور را در پیش‌زمینه اجرا می‌کند: `python -m mpp run --confirm-live` تا کنسول پنل
-   لاگ را نشان بدهد و پنل بعد از خروج دوباره آن را بالا بیاورد.
+5. موتور، پنل وب و `/health` را در پیش‌زمینه اجرا می‌کند: `python -m mpp serve --confirm-live`
+   زیر یک حلقهٔ supervisor با ری‌استارت خودکار؛ کنسول پنل لاگ را نشان می‌دهد و پنل هم
+   بعد از خروج اسکریپت دوباره آن را بالا می‌آورد.
 
 اگر پنل تصویر (egg/image) **Node** دارد و پایتون ندارد: `start-panel.sh` خودش با `uv`
 پایتون را نصب می‌کند، به شرطی که `curl` در تصویر باشد. اگر `curl` نبود، یکی از این

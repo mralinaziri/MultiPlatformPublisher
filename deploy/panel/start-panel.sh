@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start MPP inside a Pterodactyl-style panel (no SSH, no systemd).
+# Start MPP inside a Python host panel (no SSH, no systemd).
 #
 # Panel Startup Command:
 #     bash deploy/panel/start-panel.sh
@@ -9,16 +9,25 @@
 # What it does on every start:
 #   1. finds Python 3.11+ (system python3, the local .venv, or installs a
 #      local Python with the standalone `uv` tool when the image has none);
-#   2. installs the slim runtime requirements into .venv (no pip cache,
-#      no yt-dlp / PySide6 / tests / docs, so the 1 GB disk stays safe);
+#   2. installs the pinned runtime requirements into .venv (no pip cache,
+#      no yt-dlp / PySide6 / tests / docs, so a small disk stays safe);
 #   3. switches settings.toml to direct mode (no proxy) - the server is
 #      outside Iran and has no local 127.0.0.1:10808 listener;
-#   4. checks that .env has MPP_MASTER_KEY;
-#   5. runs the engine in the foreground so the panel console shows the log
-#      and restarts it when the process exits.
+#   4. keeps the database on SQLite inside the stable data directory and
+#      ignores any panel-provided external database variables;
+#   5. checks MPP_MASTER_KEY (from panel variables, .env, or escrow import);
+#   6. runs `mpp serve --confirm-live` under a supervisor loop: the engine,
+#      web console and /health stay in one process and it restarts after a
+#      crash. SIGTERM/SIGINT stop the child cleanly and end the loop.
 #
 # Environment switches (optional):
 #   MPP_PANEL_MODE=direct|keep   keep = do not rewrite settings.toml
+#   MPP_DATA_DIR=/path/data      stable data directory (default: APP_DIR/data)
+#   MPP_DB_URL=sqlite:///...     override only with MPP_ALLOW_EXTERNAL_DB=1
+#   MPP_WEB_ENABLED=0            disable the web console and /health
+#   MPP_WEB_HOST=0.0.0.0         web bind address (default 0.0.0.0)
+#   MPP_WEB_PORT=8765            web port (default: PORT or 8765)
+#   MPP_WEB_TOKEN=<long secret>  required for a non-loopback web bind
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -108,7 +117,7 @@ fi
 REQ_STAMP="$VENV/.mpp-requirements.sha"
 REQ_HASH="$("$PY" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$REQ")"
 if [[ ! -f "$REQ_STAMP" || "$(cat "$REQ_STAMP")" != "$REQ_HASH" ]]; then
-    log "installing runtime dependencies (about 70 MB, one time)"
+    log "installing pinned runtime dependencies (one time)"
     if [[ -n "$UV" ]]; then
         "$UV" pip install --python "$PY" --no-cache -r "$REQ"
     else
@@ -131,16 +140,55 @@ if [[ -f "$APP_DIR/.env" ]]; then
 fi
 chmod 600 "$APP_DIR/config/settings.toml" 2>/dev/null || true
 
-# --- 4) Master key ---------------------------------------------------------
-if [[ ! -f "$APP_DIR/.env" ]]; then
-    log "ERROR: $APP_DIR/.env is missing"
-    log "Copy deploy/linux/mpp.env.example to .env and fill MPP_CLOUD_URL,"
-    log "MPP_ENGINE_SECRET and MPP_CLOUD_ADMIN_TOKEN (the panel bundle usually ships it)."
-    exit 1
+# --- 4) Stable data directory, SQLite database, web settings ---------------
+export MPP_ROOT="$APP_DIR"
+export MPP_DATA_DIR="${MPP_DATA_DIR:-$APP_DIR/data}"
+mkdir -p "$MPP_DATA_DIR" "$MPP_DATA_DIR/keys" "$MPP_DATA_DIR/backups" "$APP_DIR/logs"
+if [[ "${MPP_ALLOW_EXTERNAL_DB:-0}" != "1" ]]; then
+    # The application is SQLite-only. A database chosen in the panel (e.g.
+    # PostgreSQL) stays unused; never let a panel-injected URL break startup.
+    export MPP_DB_URL="sqlite:///$MPP_DATA_DIR/mpp.db"
 fi
-if ! grep -q '^MPP_MASTER_KEY=.\+' "$APP_DIR/.env"; then
-    ESCROW="$APP_DIR/mpp-key-escrow.json"
-    if [[ -f "$ESCROW" ]]; then
+export PYTHONUNBUFFERED=1
+export MPP_WEB_ENABLED="${MPP_WEB_ENABLED:-1}"
+export MPP_WEB_HOST="${MPP_WEB_HOST:-0.0.0.0}"
+export MPP_WEB_PORT="${MPP_WEB_PORT:-${PORT:-8765}}"
+if [[ "$MPP_WEB_ENABLED" != "0" ]]; then
+    case "$MPP_WEB_HOST" in
+        127.0.0.1|localhost|::1) ;;
+        *)
+            WEB_TOKEN_VALUE="${MPP_WEB_TOKEN:-}"
+            if [[ "${#WEB_TOKEN_VALUE}" -lt 16 ]]; then
+                log "ERROR: MPP_WEB_TOKEN (at least 16 characters) is required when MPP_WEB_HOST=$MPP_WEB_HOST"
+                log "ACTION: set MPP_WEB_TOKEN in the panel Variables, or set MPP_WEB_ENABLED=0."
+                exit 1
+            fi
+            ;;
+    esac
+fi
+log "data: $MPP_DATA_DIR | database: SQLite | web: $MPP_WEB_HOST:$MPP_WEB_PORT"
+
+# --- 5) Master key ---------------------------------------------------------
+has_master_key() {
+    if [[ -n "${MPP_MASTER_KEY:-}" ]]; then
+        return 0
+    fi
+    [[ -f "$APP_DIR/.env" ]] && grep -q '^MPP_MASTER_KEY=.\+' "$APP_DIR/.env"
+}
+
+if ! has_master_key; then
+    ESCROW=""
+    for candidate in "$APP_DIR/mpp-key-escrow.json" "$APP_DIR/../mpp-key-escrow.json"; do
+        if [[ -f "$candidate" ]]; then
+            ESCROW="$candidate"
+            break
+        fi
+    done
+    if [[ -n "$ESCROW" ]]; then
+        if [[ ! -f "$APP_DIR/.env" ]]; then
+            cp "$APP_DIR/deploy/linux/mpp.env.example" "$APP_DIR/.env"
+            chmod 600 "$APP_DIR/.env" 2>/dev/null || true
+        fi
         log "importing the master key from mpp-key-escrow.json"
         if "$PY" "$APP_DIR/deploy/linux/import-key.py" "$ESCROW" "$APP_DIR/.env"; then
             log "key imported; delete mpp-key-escrow.json from the panel files now"
@@ -151,16 +199,56 @@ if ! grep -q '^MPP_MASTER_KEY=.\+' "$APP_DIR/.env"; then
         fi
     fi
 fi
-if ! grep -q '^MPP_MASTER_KEY=.\+' "$APP_DIR/.env"; then
-    log "ERROR: MPP_MASTER_KEY is missing in $APP_DIR/.env"
+if ! has_master_key; then
+    log "ERROR: MPP_MASTER_KEY is missing (panel Variables or $APP_DIR/.env)"
     log "On Windows:  mpp.exe key-export mpp-key-escrow.json"
-    log "Upload the escrow file into $APP_DIR and start again (auto-import), or run:"
-    log "  .venv/bin/python deploy/linux/import-key.py mpp-key-escrow.json .env"
+    log "Upload the escrow file into $APP_DIR and start again (auto-import), or set"
+    log "MPP_MASTER_KEY directly in the panel Variables."
     exit 1
 fi
 
-# --- 5) Engine -------------------------------------------------------------
-export MPP_ROOT="$APP_DIR"
-export PYTHONUNBUFFERED=1
-log "starting MPP engine in $APP_DIR (single instance lock: data/mpp.lock)"
-exec "$PY" -m mpp run --confirm-live
+# --- 6) Engine + web console under a small supervisor ----------------------
+CHILD=0
+STOPPING=0
+
+on_term() {
+    STOPPING=1
+    if [[ "$CHILD" -gt 0 ]]; then
+        kill -TERM "$CHILD" 2>/dev/null || true
+    fi
+}
+trap on_term TERM INT
+
+BACKOFF=5
+log "starting MPP (engine + web console); the panel restarts this script if it exits"
+while [[ "$STOPPING" -eq 0 ]]; do
+    STARTED_AT="$SECONDS"
+    "$PY" -m mpp serve --confirm-live &
+    CHILD=$!
+    set +e
+    wait "$CHILD"
+    CODE=$?
+    set -e
+    CHILD=0
+    if [[ "$STOPPING" -ne 0 ]]; then
+        break
+    fi
+    RAN_FOR=$(( SECONDS - STARTED_AT ))
+    if [[ "$RAN_FOR" -ge 60 ]]; then
+        BACKOFF=5
+    fi
+    log "engine exited with code $CODE after ${RAN_FOR}s; restarting in ${BACKOFF}s"
+    set +e
+    sleep "$BACKOFF" &
+    wait $!
+    set -e
+    BACKOFF=$(( BACKOFF * 2 ))
+    if [[ "$BACKOFF" -gt 60 ]]; then
+        BACKOFF=60
+    fi
+done
+trap - TERM INT
+if [[ "$CHILD" -gt 0 ]]; then
+    kill -TERM "$CHILD" 2>/dev/null || true
+fi
+log "stopped"

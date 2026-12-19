@@ -72,13 +72,14 @@ if ! id -u "$APP_USER" >/dev/null 2>&1; then
     useradd --system --home-dir "$APP_DIR" --shell /usr/sbin/nologin "$APP_USER"
 fi
 
-# Dependencies. The optional `downloader` extra powers /dl and /mp3 links
-# (yt-dlp); the base package is enough for forwarding and the bot panels.
+# Dependencies are pinned in requirements.txt. Install them first, then the
+# local package without dependency resolution so nothing unpinned is pulled.
 "$PYTHON_BIN" -m venv "$APP_DIR/.venv"
 "$APP_DIR/.venv/bin/python" -m pip install --upgrade pip
+"$APP_DIR/.venv/bin/python" -m pip install --no-cache-dir -r "$APP_DIR/requirements.txt"
 (
     cd "$APP_DIR"
-    "$APP_DIR/.venv/bin/python" -m pip install -e ".[downloader]"
+    "$APP_DIR/.venv/bin/python" -m pip install --no-deps -e .
 )
 
 mkdir -p "$APP_DIR/data" "$APP_DIR/data/keys" "$APP_DIR/data/backups" "$APP_DIR/logs"

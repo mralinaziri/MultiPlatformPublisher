@@ -12,7 +12,10 @@ Group=mpp
 WorkingDirectory=/opt/mpp
 Environment=PYTHONUNBUFFERED=1
 Environment=MPP_ROOT=/opt/mpp
-ExecStart=/opt/mpp/.venv/bin/python -m mpp run --confirm-live
+Environment=MPP_WEB_ENABLED=1
+Environment=MPP_WEB_HOST=127.0.0.1
+Environment=MPP_WEB_PORT=8765
+ExecStart=/opt/mpp/.venv/bin/python -m mpp serve --confirm-live
 Restart=always
 RestartSec=15
 # The engine drains the current send for up to 60s on SIGTERM.
