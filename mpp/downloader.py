@@ -151,6 +151,7 @@ class MediaDownloader:
         yt_dlp_factory: Callable[[], Any] | None = None,
         ffmpeg: str | None = None,
         proxy: str = "",
+        heavy_work: bool = True,
     ) -> None:
         from .config import DownloaderConfig
 
@@ -163,6 +164,8 @@ class MediaDownloader:
         self._yt_dlp_factory = yt_dlp_factory
         self._ffmpeg = ffmpeg if ffmpeg is not None else find_ffmpeg(self.root)
         self.proxy = str(proxy or "")
+        # On a 512 MB host heavy work is off by default (MPP_HEAVY_WORK=0).
+        self.heavy_work = bool(heavy_work)
 
     # ------------------------------------------------------------------ limits
     @property
@@ -178,6 +181,12 @@ class MediaDownloader:
     # ------------------------------------------------------------------ public
     async def fetch(self, url: str, *, audio_only: bool = False) -> DownloadedFile:
         """Download ``url`` and return the file that should be sent back."""
+        if not self.heavy_work:
+            raise DownloadError(
+                "دانلود فایل روی این سرور خاموش است تا حافظه و دیسک پر نشود. "
+                "این کار سنگین را روی کامپیوتر مالک انجام بده یا در متغیرهای پنل "
+                "MPP_HEAVY_WORK=1 بگذار."
+            )
         if not self.config.enabled:
             raise DownloadError("دانلودر در تنظیمات خاموش است ([downloader] enabled).")
         link = first_url(str(url or "")) or str(url or "").strip()

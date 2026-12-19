@@ -117,6 +117,9 @@ class HybridEngine:
         self._beat_thread: threading.Thread | None = None
         self._last_cycle_at = time.monotonic()
         self._last_beat_ok_at = 0.0
+        self.heavy_work = bool(
+            getattr(getattr(self.app.config, "heavy_work", None), "enabled", True)
+        )
         self._stalled_since: float | None = None
         self._beat_warned_at = 0.0
         self._alive_at = 0.0
@@ -167,11 +170,14 @@ class HybridEngine:
         # loop turn writes no ``engine-alive.json``. The Windows watchdog reads
         # that breadcrumb and killed a healthy engine again and again after the
         # boot (log: "no cycle breadcrumb after 516s").
-        self._schedule_sync()
+        if self.heavy_work:
+            self._schedule_sync()
+        else:
+            log.info("cloud sync is off on this host (MPP_HEAVY_WORK=0); heartbeat and queue drain stay on")
         while not self._stop.is_set():
             busy = False
             try:
-                if self._sync_due():
+                if self.heavy_work and self._sync_due():
                     self._schedule_sync()
                 busy = self._drain()
             except Exception:  # noqa: BLE001 - the loop must survive one bad cycle
@@ -214,6 +220,8 @@ class HybridEngine:
         ``sync`` talks to the cloud and sets up to one webhook per bot; running
         it inline held claimed updates back for seconds every sync interval.
         """
+        if not self.heavy_work:
+            return
         if self._syncing:
             return
         self._syncing = True

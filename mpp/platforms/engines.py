@@ -74,9 +74,11 @@ class TelegramPlatformAdapter(BasePlatformAdapter):
     supports_story = False  # the Bot API has no story publishing method
     supports_media = True
 
-    def __init__(self, inner=None, *, enabled: bool = True) -> None:
+    def __init__(self, inner=None, *, enabled: bool = True,
+                 heavy_work: bool = True) -> None:
         super().__init__(enabled=enabled)
         self.inner = inner
+        self.heavy_work = bool(heavy_work)
 
     # ------------------------------------------------------------ contract
     def authenticate(self, account_config: dict[str, Any] | None = None) -> bool:
@@ -98,6 +100,8 @@ class TelegramPlatformAdapter(BasePlatformAdapter):
 
     def transform_media(self, content: ContentPayload, target_type: str) -> ProcessedMedia:
         if is_story_target(target_type):
+            if not self.heavy_work:
+                return _heavy_work_disabled_story(content)
             asset = transform_for_story(
                 text=content.text or content.caption,
                 media_paths=content.media_paths,
@@ -176,6 +180,14 @@ class TelegramPlatformAdapter(BasePlatformAdapter):
         )
 
 
+def _heavy_work_disabled_story(content: ContentPayload) -> ProcessedMedia:
+    """No Pillow/ffmpeg work on a small host; the delivery goes to review."""
+    return ProcessedMedia(
+        paths=(), kind="text", text=content.text, caption=content.caption,
+        note="heavy-work-disabled", operation="story",
+    )
+
+
 def _operation_type(content: ProcessedMedia) -> str:
     return "story" if content.operation == "story" else "channel_post"
 
@@ -195,10 +207,12 @@ class InstagramPlatformAdapter(BasePlatformAdapter):
     GRAPH = "https://graph.facebook.com/v21.0"
 
     def __init__(self, config=None, *, enabled: bool | None = None,
-                 account_config: dict[str, Any] | None = None) -> None:
+                 account_config: dict[str, Any] | None = None,
+                 heavy_work: bool = True) -> None:
         allow_staging = bool(getattr(config, "allow_external_staging_url", False))
         configured = bool(getattr(config, "enabled", False)) if enabled is None else bool(enabled)
         super().__init__(enabled=configured)
+        self.heavy_work = bool(heavy_work)
         self.config = config
         self.allow_staging = allow_staging
         self.account_config = dict(account_config or {})
@@ -235,6 +249,8 @@ class InstagramPlatformAdapter(BasePlatformAdapter):
 
     def transform_media(self, content: ContentPayload, target_type: str) -> ProcessedMedia:
         if is_story_target(target_type):
+            if not self.heavy_work:
+                return _heavy_work_disabled_story(content)
             asset = transform_for_story(
                 text=content.text or content.caption,
                 media_paths=content.media_paths,
@@ -371,10 +387,12 @@ class RubikaPlatformAdapter(BasePlatformAdapter):
     supports_story = False
     supports_media = True
 
-    def __init__(self, inner=None, *, enabled: bool = True, token: str = "") -> None:
+    def __init__(self, inner=None, *, enabled: bool = True, token: str = "",
+                 heavy_work: bool = True) -> None:
         super().__init__(enabled=enabled)
         self.inner = inner
         self.token = token or os.environ.get("MPP_RUBIKA_TOKEN", "")
+        self.heavy_work = bool(heavy_work)
 
     def authenticate(self, account_config: dict[str, Any] | None = None) -> bool:
         token = str((account_config or {}).get("token") or self.token or "").strip()
@@ -386,6 +404,8 @@ class RubikaPlatformAdapter(BasePlatformAdapter):
 
     def transform_media(self, content: ContentPayload, target_type: str) -> ProcessedMedia:
         if is_story_target(target_type):
+            if not self.heavy_work:
+                return _heavy_work_disabled_story(content)
             asset = transform_for_story(
                 text=content.text or content.caption,
                 media_paths=content.media_paths,
@@ -494,11 +514,13 @@ def build_platform_adapters(config, adapters: dict[str, Any],
         or adapters.get("telegram")
         or adapters.get("telegram:bot")
     )
-    telegram = TelegramPlatformAdapter(telegram_inner)
+    heavy_work = bool(getattr(getattr(config, "heavy_work", None), "enabled", True))
+    telegram = TelegramPlatformAdapter(telegram_inner, heavy_work=heavy_work)
     engines["telegram"] = telegram
 
     instagram = InstagramPlatformAdapter(
-        getattr(config, "instagram", None), account_config=instagram_auth
+        getattr(config, "instagram", None), account_config=instagram_auth,
+        heavy_work=heavy_work,
     )
     engines["instagram"] = instagram
 
@@ -506,6 +528,7 @@ def build_platform_adapters(config, adapters: dict[str, Any],
         adapters.get("rubika"),
         enabled=bool(getattr(config, "rubika_enabled", False)),
         token=os.environ.get("MPP_RUBIKA_TOKEN", ""),
+        heavy_work=heavy_work,
     )
     if rubika_auth:
         rubika.token = str(rubika_auth.get("token") or rubika.token)

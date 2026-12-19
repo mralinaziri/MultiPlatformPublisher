@@ -102,7 +102,8 @@ class DeliveryManager:
                  failure_pause_seconds: int = 3600,
                  rate_limiter=None,
                  on_published: Callable[[ClaimedDelivery], None] | None = None,
-                 moderation=None, customers=None, routes=None) -> None:
+                 moderation=None, customers=None, routes=None,
+                 heavy_work: bool = True) -> None:
         self.db = db
         self.adapters = adapters
         self.queue = queue
@@ -114,6 +115,7 @@ class DeliveryManager:
         self.metrics = metrics
         self.credential_store = credential_store
         self.config = config
+        self.heavy_work = bool(heavy_work)
         self._account_adapters: dict[tuple[int, str, str], object] = {}
         self.kill_switch = kill_switch
         # Adaptive pacing learns from every outcome (FloodWait, timeouts).
@@ -376,6 +378,13 @@ class DeliveryManager:
         # fitted over a blurred background; ffmpeg is used for video when it is
         # installed. A missing dependency is an explicit review item, never a
         # silent fallback to a wrongly sized post.
+        if operation_type == "story" and not self.heavy_work:
+            return self._finish(
+                claimed, "needs_manager_review", "HEAVY_WORK_DISABLED",
+                "story/image processing is off on this host (MPP_HEAVY_WORK=0); "
+                "publish it on the owner PC or set MPP_HEAVY_WORK=1",
+            )
+
         if operation_type == "story":
             if self.temp is None:
                 return self._finish(

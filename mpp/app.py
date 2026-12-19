@@ -222,7 +222,8 @@ class App:
         from .downloader import MediaDownloader
 
         self.downloader = MediaDownloader(
-            config.root, config.downloader, proxy=config.telegram.proxy_url
+            config.root, config.downloader, proxy=config.telegram.proxy_url,
+            heavy_work=config.heavy_work.enabled,
         )
         self.adapters = build_adapters(config, self.crypto, self.db, bot_token=bot_token)
         # Uniform publication engines (Telegram / Instagram / Rubika). The
@@ -391,7 +392,7 @@ class App:
             kill_switch=self._kill_switch, rate_limiter=self.rate_limiter,
             on_published=self._on_delivery_published,
             moderation=self.moderation, customers=self.customers,
-            routes=self.routes,
+            routes=self.routes, heavy_work=config.heavy_work.enabled,
         )
         self.scheduler = Scheduler(
             self.db, self.queue, self.delivery, config.scheduler,
@@ -2656,6 +2657,10 @@ class App:
     def maybe_auto_backup(self) -> dict[str, Any] | None:
         if not self.config.backup.enabled:
             return None
+        if not self.config.heavy_work.enabled:
+            # Automatic backups are a heavy job on a small host. Manual backup
+            # from the panel/CLI still works when the owner asks for one.
+            return None
         return self.backups.maybe_auto_backup()
 
     # ---------------------------------------------------------------- doctor
@@ -2666,6 +2671,10 @@ class App:
             "platform": f"{platform.system()} {platform.release()}",
             "mode": self.mode_banner(),
             "key_source": self.key_source,
+            "heavy_work": {
+                "enabled": bool(self.config.heavy_work.enabled),
+                "mode": "full" if self.config.heavy_work.enabled else "light (MPP_HEAVY_WORK=0)",
+            },
             "adapters": {name: adapter.enabled for name, adapter in self.adapters.items()},
             "global_stop": self.state.is_global_stop(),
             "rate_limit": self.rate_limiter.status(),
@@ -3150,6 +3159,7 @@ class App:
                 log.exception("automatic prune failed")
         if (
             maintenance.recheck_enabled
+            and self.config.heavy_work.enabled
             and now - self._last_recheck_at >= maintenance.interval_seconds
         ):
             self._last_recheck_at = now
@@ -3206,25 +3216,30 @@ class App:
                 # Period roll and the daily reminder share one scan: a rolled
                 # quota decides whether the customer is still blocked.
                 report = await asyncio.to_thread(self.customers.run_period_maintenance)
-                # Re-verify channel membership / bot tokens on a long interval;
-                # a candidate who left the channel loses the verified verdict.
-                try:
-                    await asyncio.to_thread(self.onboarding.verify_due)
-                except Exception:
-                    log.exception("onboarding re-verification failed")
-                # Cooperation: expired missions go back to the queue even when
-                # nobody asks, and due groups are re-checked by the Bot API.
-                try:
-                    await asyncio.to_thread(self.cooperation_health.tick)
-                except Exception:
-                    log.exception("cooperation health tick failed")
-                # Phase 5: on its own interval, one read-only health pass,
-                # then the stored-state reconciliation and the optional
-                # automatic assignment. The emergency stop freezes all three.
-                try:
-                    await asyncio.to_thread(self._cooperation_phase5_tick)
-                except Exception:
-                    log.exception("cooperation phase-5 tick failed")
+                # Group/membership sync ticks call the Telegram API in bulk;
+                # they stay off on a small host unless MPP_HEAVY_WORK=1.
+                if self.config.heavy_work.enabled:
+                    # Re-verify channel membership / bot tokens on a long
+                    # interval; a candidate who left the channel loses the
+                    # verified verdict.
+                    try:
+                        await asyncio.to_thread(self.onboarding.verify_due)
+                    except Exception:
+                        log.exception("onboarding re-verification failed")
+                    # Cooperation: expired missions go back to the queue even
+                    # when nobody asks, and due groups are re-checked by the
+                    # Bot API.
+                    try:
+                        await asyncio.to_thread(self.cooperation_health.tick)
+                    except Exception:
+                        log.exception("cooperation health tick failed")
+                    # Phase 5: on its own interval, one read-only health pass,
+                    # then the stored-state reconciliation and the optional
+                    # automatic assignment. The emergency stop freezes all three.
+                    try:
+                        await asyncio.to_thread(self._cooperation_phase5_tick)
+                    except Exception:
+                        log.exception("cooperation phase-5 tick failed")
                 # Cooperation notices: queue the owner's items from the stored
                 # state, then deliver everything that is pending. Never from a
                 # volunteer's request path.
@@ -3249,6 +3264,7 @@ class App:
                 if reaped:
                     log.warning("reaped %d stale publishing claims", reaped)
                 await asyncio.to_thread(self.temp.cleanup)
+                await asyncio.to_thread(self.downloader.prune)
                 await asyncio.to_thread(self.maybe_auto_backup)
                 # Safety net for updates left pending by a restart; the
                 # dedicated collector loop also flushes them every second.
@@ -3277,6 +3293,13 @@ class App:
             await self.scheduler._sleep_interruptible(1.0)
 
     async def run_forever(self) -> None:
+        if not self.config.heavy_work.enabled:
+            log.info(
+                "heavy work is off (MPP_HEAVY_WORK=0): media downloader, "
+                "story/image processing, automatic group sync ticks, automatic "
+                "cloud sync and automatic backups are skipped; core forwarding "
+                "and the web panel stay on"
+            )
         recovered = self.state.recover()
         if any(recovered.values()):
             log.warning("startup recovery: %s", recovered)
