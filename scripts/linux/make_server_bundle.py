@@ -51,6 +51,11 @@ EXCLUDED_FILES = {"mpp.exe.old", "MultiPlatformPublisher.exe.old", "groups.html"
 # The panel (Pterodactyl) profile keeps only what the engine needs at runtime:
 # 512 MB RAM and a 1 GB disk leave no room for tests, docs, assets or tools.
 PANEL_EXTRA_DIRS = {"docs", "assets", "scripts", "packaging"}
+# Desktop/Studio code is never imported by `mpp serve`; keep it out of the
+# panel archive to save disk and upload time. The web console uses
+# mpp/admin/assets, so that folder stays.
+PANEL_EXCLUDED_DIR_PATHS = {"mpp/studio"}
+PANEL_EXCLUDED_FILES = {"mpp/admin/desktop.py"}
 LIVE_DATA_DIRS = ("media/storage", "branding", "ops", "receipts")
 LIVE_DATA_FILES = ("engine-id.txt",)
 
@@ -93,10 +98,14 @@ def copy_source(source: Path, dest: Path, panel: bool = False) -> int:
                 dirs[:] = [name for name in dirs if name not in PANEL_EXTRA_DIRS]
         if relative == Path("config"):
             dirs[:] = [name for name in dirs if name != "proxy"]
+        if panel and relative.as_posix() in PANEL_EXCLUDED_DIR_PATHS:
+            continue
         target_dir = dest / relative
         target_dir.mkdir(parents=True, exist_ok=True)
         for name in sorted(files):
             if relative == Path("config") and name == "settings.toml":
+                continue
+            if panel and (relative / name).as_posix() in PANEL_EXCLUDED_FILES:
                 continue
             if panel and relative == Path(".") and (
                 name.lower().endswith((".md", ".spec")) or name == "LICENSE"

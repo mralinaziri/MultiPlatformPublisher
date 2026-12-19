@@ -28,6 +28,9 @@
 #   MPP_WEB_HOST=0.0.0.0         web bind address (default 0.0.0.0)
 #   MPP_WEB_PORT=8765            web port (default: PORT or 8765)
 #   MPP_WEB_TOKEN=<long secret>  required for a non-loopback web bind
+#   MPP_HEAVY_WORK=0|1           heavy work off by default on the 512 MB panel;
+#                                1 enables downloader, image/story processing,
+#                                group sync ticks, cloud sync and auto backup
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -150,9 +153,28 @@ if [[ "${MPP_ALLOW_EXTERNAL_DB:-0}" != "1" ]]; then
     export MPP_DB_URL="sqlite:///$MPP_DATA_DIR/mpp.db"
 fi
 export PYTHONUNBUFFERED=1
+export PYTHONDONTWRITEBYTECODE=1
+# Keep glibc malloc and CPU thread pools small; the panel has 512 MB / 35% CPU.
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+export MALLOC_TRIM_THRESHOLD_="${MALLOC_TRIM_THRESHOLD_:-131072}"
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
+export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
+export MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
+export NUMEXPR_NUM_THREADS="${NUMEXPR_NUM_THREADS:-1}"
+export MPP_WEB_MAX_WORKERS="${MPP_WEB_MAX_WORKERS:-6}"
+# Bounded logs and backups so a 1 GB disk never fills up over time.
+export MPP_LOG_MAX_BYTES="${MPP_LOG_MAX_BYTES:-2000000}"
+export MPP_LOG_BACKUP_COUNT="${MPP_LOG_BACKUP_COUNT:-2}"
+export MPP_BACKUP_KEEP_DAILY="${MPP_BACKUP_KEEP_DAILY:-2}"
+export MPP_BACKUP_KEEP_WEEKLY="${MPP_BACKUP_KEEP_WEEKLY:-1}"
+# Light mode by default on the 512 MB host: heavy jobs run only when the
+# owner sets MPP_HEAVY_WORK=1 in the panel Variables.
+export MPP_HEAVY_WORK="${MPP_HEAVY_WORK:-0}"
+# No core dumps in the 1 GB disk quota.
+ulimit -c 0 2>/dev/null || true
 export MPP_WEB_ENABLED="${MPP_WEB_ENABLED:-1}"
 export MPP_WEB_HOST="${MPP_WEB_HOST:-0.0.0.0}"
-export MPP_WEB_PORT="${MPP_WEB_PORT:-${PORT:-8765}}"
+export MPP_WEB_PORT="${MPP_WEB_PORT:-${PORT:-${SERVER_PORT:-8765}}}"
 if [[ "$MPP_WEB_ENABLED" != "0" ]]; then
     case "$MPP_WEB_HOST" in
         127.0.0.1|localhost|::1) ;;
@@ -237,7 +259,11 @@ while [[ "$STOPPING" -eq 0 ]]; do
     if [[ "$RAN_FOR" -ge 60 ]]; then
         BACKOFF=5
     fi
-    log "engine exited with code $CODE after ${RAN_FOR}s; restarting in ${BACKOFF}s"
+    if [[ "$CODE" -eq 137 || "$CODE" -eq 134 ]]; then
+        log "engine was killed (code $CODE, likely the memory limit) after ${RAN_FOR}s; restarting in ${BACKOFF}s"
+    else
+        log "engine exited with code $CODE after ${RAN_FOR}s; restarting in ${BACKOFF}s"
+    fi
     set +e
     sleep "$BACKOFF" &
     wait $!
