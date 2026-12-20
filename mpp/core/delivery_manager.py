@@ -103,7 +103,8 @@ class DeliveryManager:
                  rate_limiter=None,
                  on_published: Callable[[ClaimedDelivery], None] | None = None,
                  moderation=None, customers=None, routes=None,
-                 heavy_work: bool = True) -> None:
+                 heavy_work: bool = True, heavy_limits=None,
+                 heavy_gate=None) -> None:
         self.db = db
         self.adapters = adapters
         self.queue = queue
@@ -116,6 +117,18 @@ class DeliveryManager:
         self.credential_store = credential_store
         self.config = config
         self.heavy_work = bool(heavy_work)
+        if heavy_limits is None:
+            from ..config import HeavyWorkConfig
+
+            heavy_limits = HeavyWorkConfig(
+                enabled=self.heavy_work, mode="full" if self.heavy_work else "off"
+            )
+        self.heavy_limits = heavy_limits
+        if heavy_gate is None:
+            from ..heavy_work import HeavyWorkGate
+
+            heavy_gate = HeavyWorkGate(heavy_limits)
+        self.heavy_gate = heavy_gate
         self._account_adapters: dict[tuple[int, str, str], object] = {}
         self.kill_switch = kill_switch
         # Adaptive pacing learns from every outcome (FloodWait, timeouts).
@@ -378,7 +391,10 @@ class DeliveryManager:
         # fitted over a blurred background; ffmpeg is used for video when it is
         # installed. A missing dependency is an explicit review item, never a
         # silent fallback to a wrongly sized post.
-        if operation_type == "story" and not self.heavy_work:
+        story_mode = (
+            self.heavy_limits.effective_mode if self.heavy_work else "off"
+        )
+        if operation_type == "story" and story_mode == "off":
             return self._finish(
                 claimed, "needs_manager_review", "HEAVY_WORK_DISABLED",
                 "story/image processing is off on this host (MPP_HEAVY_WORK=0); "
@@ -391,14 +407,58 @@ class DeliveryManager:
                     claimed, "needs_manager_review", "STORY_PREPARATION_FAILED",
                     "story target requires a configured temp directory",
                 )
+            safe = story_mode == "safe"
+            if safe:
+                from ..heavy_work import story_limit_problem
+
+                problem = story_limit_problem(media_items, self.heavy_limits)
+                if problem:
+                    return self._finish(
+                        claimed, "needs_manager_review", "HEAVY_WORK_LIMIT",
+                        f"story exceeds the server safe limit ({problem}); "
+                        "publish it on the owner PC or raise the MPP_HEAVY_* limits",
+                    )
+                if not self.heavy_gate.try_acquire():
+                    self.queue.release_claim(
+                        claimed.delivery_id,
+                        not_before=utcnow() + timedelta(seconds=30),
+                    )
+                    log.info(
+                        "delivery %s: heavy work slot is busy; returned to the queue",
+                        claimed.delivery_id,
+                    )
+                    return "pending"
             from ..media.transformer import transform_for_story
 
-            asset = transform_for_story(
-                text=text,
-                media_paths=[item[0] for item in media_items],
-                mime_types=[item[1] for item in media_items],
-                out_dir=self.temp.root / "stories",
-            )
+            def _build_story():
+                return transform_for_story(
+                    text=text,
+                    media_paths=[item[0] for item in media_items],
+                    mime_types=[item[1] for item in media_items],
+                    out_dir=self.temp.root / "stories",
+                )
+
+            try:
+                if safe:
+                    import asyncio
+
+                    try:
+                        asset = await asyncio.wait_for(
+                            asyncio.to_thread(_build_story),
+                            timeout=float(self.heavy_limits.story_timeout_seconds),
+                        )
+                    except TimeoutError:
+                        return self._finish(
+                            claimed, "needs_manager_review", "HEAVY_WORK_LIMIT",
+                            "story processing exceeded the server safe time limit "
+                            f"({float(self.heavy_limits.story_timeout_seconds):g}s); "
+                            "publish it on the owner PC",
+                        )
+                else:
+                    asset = _build_story()
+            finally:
+                if safe:
+                    self.heavy_gate.release()
             if asset is None:
                 return self._finish(
                     claimed, "needs_manager_review", "STORY_PREPARATION_FAILED",

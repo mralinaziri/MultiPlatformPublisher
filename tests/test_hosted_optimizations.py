@@ -217,7 +217,7 @@ def test_panel_script_sets_memory_and_disk_limits():
         'MPP_LOG_BACKUP_COUNT="${MPP_LOG_BACKUP_COUNT:-2}"',
         'MPP_BACKUP_KEEP_DAILY="${MPP_BACKUP_KEEP_DAILY:-2}"',
         'MPP_BACKUP_KEEP_WEEKLY="${MPP_BACKUP_KEEP_WEEKLY:-1}"',
-        'MPP_HEAVY_WORK="${MPP_HEAVY_WORK:-0}"',
+        'MPP_HEAVY_WORK="${MPP_HEAVY_WORK:-safe}"',
         "CODE\" -eq 137",
         "restarting in ${BACKOFF}s",
         "${PORT:-${SERVER_PORT:-8765}}",

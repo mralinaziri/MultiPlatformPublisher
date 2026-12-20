@@ -28,9 +28,12 @@
 #   MPP_WEB_HOST=0.0.0.0         web bind address (default 0.0.0.0)
 #   MPP_WEB_PORT=8765            web port (default: PORT or 8765)
 #   MPP_WEB_TOKEN=<long secret>  required for a non-loopback web bind
-#   MPP_HEAVY_WORK=0|1           heavy work off by default on the 512 MB panel;
-#                                1 enables downloader, image/story processing,
-#                                group sync ticks, cloud sync and auto backup
+#   MPP_HEAVY_WORK=safe|0|1      safe (default): heavy work runs in one bounded
+#                                slot (download max 10 MB / 45s, story max 8 MB /
+#                                16 MP / 30s); 0 turns it off; 1 removes the caps
+#   MPP_HEAVY_MAX_DOWNLOAD_MB    safe download ceiling (default 10, max 50)
+#   MPP_HEAVY_MAX_STORY_MB       safe story file ceiling (default 8)
+#   MPP_HEAVY_MAX_CONCURRENT     safe heavy slots (default 1, max 4)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -167,9 +170,10 @@ export MPP_LOG_MAX_BYTES="${MPP_LOG_MAX_BYTES:-2000000}"
 export MPP_LOG_BACKUP_COUNT="${MPP_LOG_BACKUP_COUNT:-2}"
 export MPP_BACKUP_KEEP_DAILY="${MPP_BACKUP_KEEP_DAILY:-2}"
 export MPP_BACKUP_KEEP_WEEKLY="${MPP_BACKUP_KEEP_WEEKLY:-1}"
-# Light mode by default on the 512 MB host: heavy jobs run only when the
-# owner sets MPP_HEAVY_WORK=1 in the panel Variables.
-export MPP_HEAVY_WORK="${MPP_HEAVY_WORK:-0}"
+# Safe mode by default on the 512 MB host: one bounded heavy job at a time.
+# Larger jobs are refused or handed to the owner PC helper; MPP_HEAVY_WORK=0
+# turns heavy work off, MPP_HEAVY_WORK=1 removes the safe caps.
+export MPP_HEAVY_WORK="${MPP_HEAVY_WORK:-safe}"
 # No core dumps in the 1 GB disk quota.
 ulimit -c 0 2>/dev/null || true
 export MPP_WEB_ENABLED="${MPP_WEB_ENABLED:-1}"

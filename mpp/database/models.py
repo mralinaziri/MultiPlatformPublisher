@@ -1011,6 +1011,26 @@ class ProcessedCloudJob(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class HeavyDownloadTask(Base):
+    """A heavy download the server could not run safely for the owner PC."""
+
+    __tablename__ = "heavy_download_tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    url: Mapped[str] = mapped_column(Text, default="")
+    chat_id: Mapped[str] = mapped_column(String(64), default="")
+    audio_only: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(24), default="queued")
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    worker: Mapped[str] = mapped_column(String(80), default="")
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 ALL_MODELS: tuple[type[Base], ...] = (
     SchemaMigration, Source, MediaAsset, Message, MessageMedia, Account, Bot,
     SubBotConfig, PlatformConnection, Destination, PublishRoute, RouteDestination,
@@ -1020,5 +1040,5 @@ ALL_MODELS: tuple[type[Base], ...] = (
     Backup, FormatterRule,
     SourceCheckpoint,
     AccountRateLimit, MetricSample, SourceGap, TelegramUpdate,
-    ProcessedCloudJob,
+    ProcessedCloudJob, HeavyDownloadTask,
 )

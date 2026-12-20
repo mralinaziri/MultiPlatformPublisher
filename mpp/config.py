@@ -335,16 +335,46 @@ class WebConfig:
 
 @dataclass(frozen=True)
 class HeavyWorkConfig:
-    """Heavy optional work stays off on a small host (512 MB / 35% CPU).
+    """How much heavy optional work a host may run.
 
-    ``MPP_HEAVY_WORK=0`` turns off media downloader, image/story processing,
-    automatic group/membership sync ticks, automatic cloud sync and automatic
-    backups. Core forwarding and the panel stay on. The Windows engine keeps
-    full mode by default; ``start-panel.sh`` sets ``MPP_HEAVY_WORK=0`` unless
-    the owner sets it to 1 in the panel Variables.
+    Modes: ``off`` (``MPP_HEAVY_WORK=0``) turns every heavy job off; ``safe``
+    (``MPP_HEAVY_WORK=safe``) is the default for the 512 MB panel and runs one
+    bounded heavy job at a time; ``full`` (``MPP_HEAVY_WORK=1``, default on
+    Windows and tests) keeps the historic behaviour.
     """
 
     enabled: bool = True
+    mode: str = "full"  # off | safe | full
+    max_concurrent: int = 1
+    max_download_mb: int = 10
+    download_timeout_seconds: float = 45.0
+    max_story_mb: float = 8.0
+    max_story_pixels: int = 16_000_000
+    story_timeout_seconds: float = 30.0
+
+    @property
+    def effective_mode(self) -> str:
+        if not self.enabled:
+            return "off"
+        value = str(self.mode or "full").strip().lower()
+        return value if value in {"safe", "full"} else "full"
+
+
+@dataclass(frozen=True)
+class CoordinationConfig:
+    """Server primary + Windows PC helper (heavy downloads off the 512 MB host).
+
+    When ``primary_url`` is set the PC runs as a helper: it pauses its own
+    forwarding, bot polling and cloud engine (the server owns the queue), and
+    claims heavy downloader tasks that the server could not run safely. The
+    helper token is the server's web token and is never logged.
+    """
+
+    primary_url: str = ""
+    helper_token: str = ""
+    poll_seconds: float = 5.0
+    timeout_seconds: float = 10.0
+    claim_lease_seconds: int = 180
 
 
 @dataclass(frozen=True)
@@ -373,6 +403,7 @@ class AppConfig:
     downloader: DownloaderConfig = field(default_factory=DownloaderConfig)
     web: WebConfig = field(default_factory=WebConfig)
     heavy_work: HeavyWorkConfig = field(default_factory=HeavyWorkConfig)
+    coordination: CoordinationConfig = field(default_factory=CoordinationConfig)
 
 
 def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
@@ -418,6 +449,21 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
     cloud = _section(data, "cloud")
     dl = _section(data, "downloader")
     heavy = _section(data, "heavy_work")
+    raw_heavy = os.environ.get("MPP_HEAVY_WORK")
+    if raw_heavy is None:
+        section_mode = str(heavy.get("mode") or "").strip().lower()
+        if section_mode in {"safe", "limited", "full"}:
+            heavy_mode = "safe" if section_mode == "limited" else section_mode
+        else:
+            heavy_mode = "full" if _as_bool(heavy.get("enabled"), True) else "off"
+    else:
+        value = str(raw_heavy).strip().lower()
+        if value in {"1", "true", "yes", "on", "full"}:
+            heavy_mode = "full"
+        elif value in {"safe", "limited", "auto"}:
+            heavy_mode = "safe"
+        else:
+            heavy_mode = "off"
 
     proxy = ProxyConfig(
         enabled=_as_bool(px.get("enabled"), False),
@@ -685,9 +731,81 @@ def load_config(path: Path | None = None, root: Path | None = None) -> AppConfig
             keep_hours=max(1.0, _as_float(dl.get("keep_hours"), 12.0)),
         ),
         heavy_work=HeavyWorkConfig(
-            enabled=_as_bool(
-                os.environ.get("MPP_HEAVY_WORK"),
-                _as_bool(heavy.get("enabled"), True),
+            enabled=heavy_mode != "off",
+            mode=heavy_mode,
+            max_concurrent=max(
+                1,
+                min(
+                    4,
+                    _as_int(
+                        os.environ.get("MPP_HEAVY_MAX_CONCURRENT"),
+                        _as_int(heavy.get("max_concurrent"), 1),
+                    ),
+                ),
+            ),
+            max_download_mb=max(
+                1,
+                min(
+                    50,
+                    _as_int(
+                        os.environ.get("MPP_HEAVY_MAX_DOWNLOAD_MB"),
+                        _as_int(heavy.get("max_download_mb"), 10),
+                    ),
+                ),
+            ),
+            download_timeout_seconds=max(
+                5.0,
+                min(
+                    300.0,
+                    _as_float(
+                        os.environ.get("MPP_HEAVY_DOWNLOAD_TIMEOUT_SECONDS"),
+                        _as_float(heavy.get("download_timeout_seconds"), 45.0),
+                    ),
+                ),
+            ),
+            max_story_mb=max(
+                1.0,
+                min(
+                    50.0,
+                    _as_float(
+                        os.environ.get("MPP_HEAVY_MAX_STORY_MB"),
+                        _as_float(heavy.get("max_story_mb"), 8.0),
+                    ),
+                ),
+            ),
+            max_story_pixels=max(
+                100_000,
+                min(
+                    50_000_000,
+                    _as_int(
+                        os.environ.get("MPP_HEAVY_MAX_STORY_PIXELS"),
+                        _as_int(heavy.get("max_story_pixels"), 16_000_000),
+                    ),
+                ),
+            ),
+            story_timeout_seconds=max(
+                5.0,
+                min(
+                    300.0,
+                    _as_float(
+                        os.environ.get("MPP_HEAVY_STORY_TIMEOUT_SECONDS"),
+                        _as_float(heavy.get("story_timeout_seconds"), 30.0),
+                    ),
+                ),
+            ),
+        ),
+        coordination=CoordinationConfig(
+            primary_url=str(os.environ.get("MPP_PRIMARY_URL") or "").strip().rstrip("/"),
+            helper_token=str(os.environ.get("MPP_HELPER_TOKEN") or "").strip(),
+            poll_seconds=max(
+                1.0, min(60.0, _as_float(os.environ.get("MPP_HELPER_POLL_SECONDS"), 5.0))
+            ),
+            timeout_seconds=max(
+                3.0,
+                min(30.0, _as_float(os.environ.get("MPP_HELPER_TIMEOUT_SECONDS"), 10.0)),
+            ),
+            claim_lease_seconds=max(
+                30, min(900, _as_int(os.environ.get("MPP_HELPER_LEASE_SECONDS"), 180))
             ),
         ),
         web=WebConfig(

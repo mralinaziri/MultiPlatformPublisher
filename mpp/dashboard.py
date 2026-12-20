@@ -1834,6 +1834,31 @@ class DashboardServer:
                 if path.startswith("/api/console/"):
                     self._console_action(path, data)
                     return
+                if path == "/api/helper/claim":
+                    # Owner PC helper: one atomic lease per heavy download task.
+                    from .coordination import claim_helper_task
+
+                    task = claim_helper_task(
+                        app.db,
+                        str(data.get("worker") or "pc"),
+                        lease_seconds=int(
+                            getattr(config.coordination, "claim_lease_seconds", 180)
+                        ),
+                    )
+                    self._json({"ok": True, "task": task})
+                    return
+                if path == "/api/helper/result":
+                    from .coordination import finish_helper_task
+
+                    updated = finish_helper_task(
+                        app.db,
+                        int(data.get("id") or 0),
+                        ok=bool(data.get("ok")),
+                        size_bytes=int(data.get("size_bytes") or 0),
+                        error=str(data.get("error") or ""),
+                    )
+                    self._json({"ok": True, "updated": updated})
+                    return
                 if path == "/api/approve":
                     ok = app.approve_delivery(
                         int(data["id"]), approve=bool(data.get("approve", True))

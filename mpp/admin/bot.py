@@ -1328,7 +1328,12 @@ class AdminBot:
         Returns ``False`` when the message holds no link (or the downloader is
         off), so every existing text route keeps its previous behaviour.
         """
-        from ..downloader import DownloadError, first_url, wants_audio
+        from ..downloader import (
+            DownloadError,
+            HeavyWorkDeferred,
+            first_url,
+            wants_audio,
+        )
 
         downloader = getattr(self.app, "downloader", None)
         if downloader is None or not bool(getattr(downloader.config, "enabled", False)):
@@ -1345,6 +1350,32 @@ class AdminBot:
             item = await downloader.fetch(
                 url, audio_only=bool(audio_only or wants_audio(text))
             )
+        except HeavyWorkDeferred as exc:
+            # Safe mode on the 512 MB server: hand the heavy download to the
+            # owner PC (claimed once through the server database).
+            queued = False
+            try:
+                from ..coordination import enqueue_helper_task
+
+                db = getattr(self.app, "db", None)
+                if db is not None:
+                    enqueue_helper_task(
+                        db, url, chat_id,
+                        audio_only=bool(audio_only or wants_audio(text)),
+                    )
+                    queued = True
+            except Exception:  # noqa: BLE001 - never lose the answer
+                log.warning("could not queue the heavy download for the PC", exc_info=True)
+            if queued:
+                await self.send(
+                    chat_id,
+                    "⏳ این فایل از سقف امن سرور بزرگ‌تر یا سنگین‌تر است؛ برای کامپیوتر "
+                    "کنار گذاشته شد و وقتی کامپیوتر روشن باشد دانلود و ارسال می‌شود.\n"
+                    f"({redact_text(str(exc))})",
+                )
+            else:
+                await self.send(chat_id, f"⛔️ دانلود نشد: {redact_text(str(exc))}")
+            return True
         except DownloadError as exc:
             await self.send(chat_id, f"⛔️ دانلود نشد: {redact_text(str(exc))}")
             return True

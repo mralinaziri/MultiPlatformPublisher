@@ -66,6 +66,10 @@ class DownloadError(RuntimeError):
     """A link could not be turned into a file (message is user-facing)."""
 
 
+class HeavyWorkDeferred(DownloadError):
+    """Safe mode refused the job: it can be handed to the owner PC helper."""
+
+
 @dataclass(frozen=True)
 class DownloadedFile:
     """One file ready to be uploaded to Telegram."""
@@ -152,8 +156,11 @@ class MediaDownloader:
         ffmpeg: str | None = None,
         proxy: str = "",
         heavy_work: bool = True,
+        heavy_config: Any = None,
+        heavy_gate: Any = None,
     ) -> None:
-        from .config import DownloaderConfig
+        from .config import DownloaderConfig, HeavyWorkConfig
+        from .heavy_work import HeavyWorkGate
 
         self.root = Path(root)
         self.config = config or DownloaderConfig()
@@ -164,15 +171,45 @@ class MediaDownloader:
         self._yt_dlp_factory = yt_dlp_factory
         self._ffmpeg = ffmpeg if ffmpeg is not None else find_ffmpeg(self.root)
         self.proxy = str(proxy or "")
-        # On a 512 MB host heavy work is off by default (MPP_HEAVY_WORK=0).
-        self.heavy_work = bool(heavy_work)
+        if heavy_config is not None:
+            self.heavy_config = heavy_config
+        else:
+            self.heavy_config = HeavyWorkConfig(
+                enabled=bool(heavy_work), mode="full" if heavy_work else "off"
+            )
+        # Kept for callers/tests that read the boolean flag.
+        self.heavy_work = self.heavy_config.effective_mode != "off"
+        self.heavy_gate = heavy_gate or HeavyWorkGate(self.heavy_config)
 
     # ------------------------------------------------------------------ limits
     @property
+    def _safe(self) -> bool:
+        return self.heavy_config.effective_mode == "safe"
+
+    @property
+    def effective_max_mb(self) -> int:
+        base = max(1, int(self.config.max_mb))
+        if self._safe:
+            return max(1, min(base, int(self.heavy_config.max_download_mb)))
+        return base
+
+    @property
+    def timeout_seconds(self) -> float:
+        base = max(5.0, float(self.config.timeout_seconds))
+        if self._safe:
+            return max(1.0, min(base, float(self.heavy_config.download_timeout_seconds)))
+        return base
+
+    @property
     def max_bytes(self) -> int:
-        return max(1, int(self.config.max_mb)) * 1024 * 1024
+        return self.effective_max_mb * 1024 * 1024
 
     def _too_big(self, size: int) -> DownloadError:
+        if self._safe:
+            return HeavyWorkDeferred(
+                f"حجم فایل ({size / (1024 * 1024):.1f} MB) از سقف امن سرور "
+                f"{self.effective_max_mb} مگابایت بیشتر است؛ برای کامپیوتر کنار گذاشته می‌شود."
+            )
         return DownloadError(
             f"حجم فایل بیش از سقف {int(self.config.max_mb)} مگابایت است "
             f"({size / (1024 * 1024):.1f} MB) و تلگرام آن را برای ربات نمی‌پذیرد."
@@ -194,8 +231,27 @@ class MediaDownloader:
             raise DownloadError("لینک معتبر نیست؛ یک آدرس http یا https بفرست.")
         if not self.config.directory:
             raise DownloadError("پوشهٔ دانلود تنظیم نشده است.")
-        self.directory.mkdir(parents=True, exist_ok=True)
-        return await asyncio.to_thread(self._fetch_blocking, link, bool(audio_only))
+        if not self.heavy_gate.try_acquire():
+            raise HeavyWorkDeferred(
+                "سرور الان یک کار سنگین دیگر انجام می‌دهد؛ این دانلود برای کامپیوتر "
+                "کنار گذاشته می‌شود. کمی بعد دوباره تلاش کن."
+            )
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            if self._safe:
+                try:
+                    return await asyncio.wait_for(
+                        asyncio.to_thread(self._fetch_blocking, link, bool(audio_only)),
+                        timeout=self.timeout_seconds,
+                    )
+                except TimeoutError as exc:
+                    raise HeavyWorkDeferred(
+                        f"دانلود در سقف زمان امن سرور ({self.timeout_seconds:g} ثانیه) "
+                        "متوقف شد؛ برای کامپیوتر کنار گذاشته می‌شود."
+                    ) from exc
+            return await asyncio.to_thread(self._fetch_blocking, link, bool(audio_only))
+        finally:
+            self.heavy_gate.release()
 
     def prune(self) -> int:
         """Delete downloaded files older than ``keep_hours`` (best effort)."""
@@ -254,7 +310,7 @@ class MediaDownloader:
             "no_warnings": True,
             "noprogress": True,
             "max_filesize": self.max_bytes,
-            "socket_timeout": float(self.config.timeout_seconds),
+            "socket_timeout": float(self.timeout_seconds),
             "retries": 2,
         }
         if self.proxy:
@@ -324,7 +380,7 @@ class MediaDownloader:
         def iterator() -> Iterator[bytes]:
             with httpx.stream(
                 "GET", url, follow_redirects=True,
-                timeout=float(self.config.timeout_seconds),
+                timeout=float(self.timeout_seconds),
                 headers={"User-Agent": "MPP-downloader/1.0"},
             ) as response:
                 response.raise_for_status()
@@ -353,6 +409,7 @@ class MediaDownloader:
 __all__ = [
     "DownloadedFile",
     "DownloadError",
+    "HeavyWorkDeferred",
     "MediaDownloader",
     "find_ffmpeg",
     "first_url",

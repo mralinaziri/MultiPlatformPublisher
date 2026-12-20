@@ -122,6 +122,21 @@ def health_payload(
         status = "engine_stalled"
     else:
         status = "engine_heartbeat_stale"
+    coordination: dict[str, Any] = {}
+    try:
+        from .coordination import helper_queue_stats
+
+        coordinator = getattr(app, "coordination", None)
+        is_helper = bool(coordinator is not None and coordinator.helper)
+        heavy = getattr(getattr(app, "config", None), "heavy_work", None)
+        coordination = {
+            "role": "helper" if is_helper else "primary",
+            "accepts_helpers": not is_helper,
+            "heavy_mode": heavy.effective_mode if heavy is not None else "full",
+            "helper_tasks": helper_queue_stats(app.db),
+        }
+    except Exception:  # noqa: BLE001 - an optional status block
+        coordination = {}
     payload = {
         "ok": ok,
         "status": status,
@@ -134,6 +149,7 @@ def health_payload(
             "stalled": heartbeat["stalled"],
             "heartbeat_age_seconds": heartbeat["age_seconds"],
         },
+        "coordination": coordination,
         "global_stop": stopped,
         "time": int(time.time()),
     }

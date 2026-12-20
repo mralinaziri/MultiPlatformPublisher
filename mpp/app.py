@@ -157,6 +157,8 @@ ERROR_HINTS_FA: dict[str, str] = {
     "FILE_TOO_LARGE": "فایل بزرگ‌تر از حد مجاز تلگرام است",
     "CAPTION_TOO_LONG": "زیرنویس (caption) بلندتر از حد مجاز تلگرام است",
     "MIME_NOT_ALLOWED": "نوع این فایل برای ارسال مجاز نیست",
+    "HEAVY_WORK_DISABLED": "پردازش سنگین روی این سرور خاموش است؛ روی کامپیوتر مالک انجام می‌شود",
+    "HEAVY_WORK_LIMIT": "این کار سنگین از سقف امن سرور بیشتر است؛ روی کامپیوتر مالک انجام بده",
 }
 
 
@@ -220,10 +222,15 @@ class App:
         # manager bot. It owns no table and never touches the queue, so a
         # failed download only answers the chat.
         from .downloader import MediaDownloader
+        from .heavy_work import HeavyWorkGate
 
+        # One shared slot bounds heavy jobs on the 512 MB host (safe mode).
+        self.heavy_gate = HeavyWorkGate(config.heavy_work)
         self.downloader = MediaDownloader(
             config.root, config.downloader, proxy=config.telegram.proxy_url,
             heavy_work=config.heavy_work.enabled,
+            heavy_config=config.heavy_work,
+            heavy_gate=self.heavy_gate,
         )
         self.adapters = build_adapters(config, self.crypto, self.db, bot_token=bot_token)
         # Uniform publication engines (Telegram / Instagram / Rubika). The
@@ -393,6 +400,7 @@ class App:
             on_published=self._on_delivery_published,
             moderation=self.moderation, customers=self.customers,
             routes=self.routes, heavy_work=config.heavy_work.enabled,
+            heavy_limits=config.heavy_work, heavy_gate=self.heavy_gate,
         )
         self.scheduler = Scheduler(
             self.db, self.queue, self.delivery, config.scheduler,
@@ -452,6 +460,9 @@ class App:
         # on the first maintenance pass after startup".
         self._last_prune_at = 0.0
         self._last_recheck_at = 0.0
+        from .coordination import Coordinator
+
+        self.coordination = Coordinator(config.coordination, app=self)
 
     def _panel_specs(self, manager_token: str | None = None) -> list[tuple[int, str, str]]:
         """(account_id, label, token) for every bot that should have a menu."""
@@ -1494,6 +1505,9 @@ class App:
         # An owner pause stops sends even in mock mode; a global stop, a
         # missing first-run approval or a missing per-process live confirmation
         # stops real publication only.
+        if self.coordination.helper:
+            # PC helper: the server owns the queue; never send from the local copy.
+            return False
         if self.state.is_forwarding_paused():
             return False
         if self.config.mock_mode:
@@ -2673,8 +2687,19 @@ class App:
             "key_source": self.key_source,
             "heavy_work": {
                 "enabled": bool(self.config.heavy_work.enabled),
-                "mode": "full" if self.config.heavy_work.enabled else "light (MPP_HEAVY_WORK=0)",
+                "mode": self.config.heavy_work.effective_mode,
+                "max_concurrent": int(self.config.heavy_work.max_concurrent),
+                "max_download_mb": int(self.config.heavy_work.max_download_mb),
+                "download_timeout_seconds": float(
+                    self.config.heavy_work.download_timeout_seconds
+                ),
+                "max_story_mb": float(self.config.heavy_work.max_story_mb),
+                "max_story_pixels": int(self.config.heavy_work.max_story_pixels),
+                "story_timeout_seconds": float(
+                    self.config.heavy_work.story_timeout_seconds
+                ),
             },
+            "coordination": self.coordination.status(),
             "adapters": {name: adapter.enabled for name, adapter in self.adapters.items()},
             "global_stop": self.state.is_global_stop(),
             "rate_limit": self.rate_limiter.status(),
@@ -3293,13 +3318,38 @@ class App:
             await self.scheduler._sleep_interruptible(1.0)
 
     async def run_forever(self) -> None:
-        if not self.config.heavy_work.enabled:
+        mode = self.config.heavy_work.effective_mode
+        if mode == "off":
             log.info(
                 "heavy work is off (MPP_HEAVY_WORK=0): media downloader, "
                 "story/image processing, automatic group sync ticks, automatic "
                 "cloud sync and automatic backups are skipped; core forwarding "
                 "and the web panel stay on"
             )
+        elif mode == "safe":
+            hw = self.config.heavy_work
+            log.info(
+                "heavy work is in safe mode: at most %s heavy job at a time; "
+                "download max %s MB / %ss; story max %s MB / %s pixels / %ss; "
+                "larger jobs are refused or handed to the owner PC",
+                hw.max_concurrent, hw.max_download_mb,
+                f"{hw.download_timeout_seconds:g}", f"{hw.max_story_mb:g}",
+                hw.max_story_pixels, f"{hw.story_timeout_seconds:g}",
+            )
+        if self.coordination.helper:
+            # PC helper: the server owns the queue, bot polling and cloud engine.
+            # Starting any of them here would duplicate forwards or fight over
+            # the same bot token; only the helper runner talks to the server.
+            log.info(
+                "helper mode: local forwarding, bot polling and cloud engine are "
+                "paused; waiting for heavy tasks from the primary server"
+            )
+            self.coordination.start()
+            try:
+                await self.scheduler._stop.wait()
+            finally:
+                self.coordination.stop()
+            return
         recovered = self.state.recover()
         if any(recovered.values()):
             log.warning("startup recovery: %s", recovered)
@@ -3439,6 +3489,10 @@ class App:
         if getattr(self, "_closed", False):
             return
         self._closed = True
+        try:
+            self.coordination.stop()
+        except Exception:  # noqa: BLE001 - shutdown must never raise
+            log.warning("could not stop the helper coordinator cleanly")
         try:
             self.hybrid.stop()
         except Exception:  # noqa: BLE001 - shutdown must never raise
