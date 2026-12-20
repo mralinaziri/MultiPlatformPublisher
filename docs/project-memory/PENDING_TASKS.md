@@ -31,6 +31,8 @@
 | T-115 | آپلود بستهٔ بهینهٔ `mpp-panel-bundle.tar.gz` (۴٫۰MB، SHA-256 `a7e15a99…`) روی Wispbyte، گذاشتن escrow داخل `app/`، ست‌کردن `MPP_WEB_TOKEN`/`MPP_ESCROW_PASSPHRASE` و Start | مالک | `/health` عمومی روی `http://<IP:PORT>/health` → 200 با `state=online`، ورود با توکن، خطای 503 نداشته باشد | باز (نیازمند آپلود مالک؛ راهنما بخش ۰) |
 | T-116 | **قبل از Start روی سرور** خاموش‌کردن موتور ویندوز و غیرفعال‌کردن تسک‌های `MPP-Autostart`/`MPP-Watchdog` | مالک | فقط یک موتور روی دیتابیس زنده کار کند؛ خطر ارسال دوباره (K-118) صفر شود | باز (فقط با خود علی) |
 | T-117 | تست یک فوروارد کامل از صف (نه ارسال مستقیم Bot API) روی سرور لینوکسی و حذف پیام تست | ایجنت+مالک | تحویل `published` با `remote_id` روی کانال «اتـو آریـا» و حذف پیام | باز |
+| T-130 | آپلود بستهٔ تازهٔ `mpp-panel-bundle.tar.gz` (شامل حالت امن و endpointهای helper) روی Wispbyte و Start | مالک | `/health` → 200 با `coordination.role=primary` و `coordination.heavy_mode=safe` | باز (نیازمند آپلود مالک) |
+| T-131 | تست واقعی helper: ست‌کردن `MPP_PRIMARY_URL` و `MPP_HELPER_TOKEN` در `.env` ویندوز، روشن‌کردن کامپیوتر کنار سرور و ارسال یک لینک بزرگ‌تر از ۱۰MB به ربات | مالک+ایجنت | لاگ سرور صف `heavy_download_tasks` را نشان دهد، کامپیوتر فایل را بفرستد و در حالت helper هیچ فوروارد محلی/polling نداشته باشد | باز |
 
 ## ج. موتور عضویت — فاز ۴ تا ۸ (طرح `docs/reports/mpp-architecture-2026-12-10.md`)
 

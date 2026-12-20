@@ -5,6 +5,22 @@
 
 ---
 
+## [Unreleased] — ۲۰۲۶-۱۲-۲۰
+
+### Added — حالت امن کار سنگین (`MPP_HEAVY_WORK=safe`) و هماهنگی سرور/کامپیوتر helper
+
+- **چرا:** مالک خواست سرور ۵۱۲MB تا جایی که واقعاً امن است خودش کارهای سنگین را انجام دهد و کامپیوتر ویندوزی هنگام روشن بودن به‌عنوان کمک به سرور ملحق شود، بدون ارسال دوباره یا تداخل دو موتور روی یک ربات.
+- **حالت امن (پیش‌فرض جدید `start-panel.sh`):** `MPP_HEAVY_WORK=safe`. سرور خودش دانلود/استوری/تک‌های گروه/همگام‌سازی ابر/بکاپ خودکار را انجام می‌دهد ولی با یک `HeavyWorkGate` مشترک (پیش‌فرض ۱ کار سنگین هم‌زمان؛ `MPP_HEAVY_MAX_CONCURRENT` ۱..۴) و سقف‌های قابل تنظیم و clamp‌شده: `MPP_HEAVY_MAX_DOWNLOAD_MB` (پیش‌فرض ۱۰، حداکثر ۵۰)، `MPP_HEAVY_DOWNLOAD_TIMEOUT_SECONDS` (۴۵)، `MPP_HEAVY_MAX_STORY_MB` (۸)، `MPP_HEAVY_MAX_STORY_PIXELS` (۱۶٬۰۰۰٬۰۰۰)، `MPP_HEAVY_STORY_TIMEOUT_SECONDS` (۳۰). `MPP_HEAVY_WORK=0` همان حالت خاموش قبلی است و `=1` سقف‌ها را برمی‌دارد؛ پیش‌فرض ویندوز/تست `full` ماند.
+- **رفتار فراتر از سقف:** دانلود بزرگ‌تر از سقف، بزرگ‌تر از زمان یا وقتی اسلات پر است → `HeavyWorkDeferred` (زیرکلاس `DownloadError`)، پیام فارسی روشن به مالک و ثبت در جدول تازهٔ `heavy_download_tasks` (مدل `HeavyDownloadTask`) برای کامپیوتر؛ استوری بزرگ‌تر از حجم/پیکسل → `needs_manager_review` با کد `HEAVY_WORK_LIMIT`؛ اسلات پر برای استوری → برگشت به صف با ۳۰ ثانیه تأخیر؛ استوری طولانی‌تر از زمان → `HEAVY_WORK_LIMIT`. هیچ فایلی از دانلود ردشده روی دیسک نمی‌ماند.
+- **هماهنگی helper:** `mpp/coordination.py` (جدول کار، claim اتمی با `UPDATE ... RETURNING` و lease ۱۸۰ ثانیه‌ای، گزارش نتیجه، `Coordinator`). سرور در `dashboard.py` دو endpoint `POST /api/helper/claim` و `POST /api/helper/result` پشت احراز هویت `X-MPP-Token` دارد. `/health` بلوک `coordination` (نقش `primary`/`helper`، `accepts_helpers`، `heavy_mode`، شمارش `helper_tasks`) بدون هیچ رازی نشان می‌دهد. کامپیوتر با `MPP_PRIMARY_URL` و `MPP_HELPER_TOKEN` در `.env` در حالت helper اجرا می‌شود: `_publish_allowed=False`، فوروارد محلی و polling ربات‌ها/پنل‌ها/زیرربات‌ها، حلقهٔ نگهداری و `HybridEngine` شروع نمی‌شوند؛ فقط `Coordinator` کارهای دانلود را با سقف کامل ویندوز انجام داده، فایل را با ربات مدیر به همان چت می‌فرستد، فایل موقت را پاک می‌کند و نتیجه را گزارش می‌دهد.
+- **مستندات/حافظه:** `docs/DEPLOY_LINUX_FA.md` (بخش «حالت امن» + جدول سقف‌ها + راهنمای helper و هشدار ارسال دوباره)، `ADR-015` و به‌روزرسانی `ADR-014`، `K-121`/`K-122`، `T-130`/`T-131`، `.env.example` و `deploy/linux/mpp.env.example` (فقط نام متغیرها).
+- **تست‌های تازه:** `tests/test_heavy_work_and_helper.py` (۱۵ تست: config/clamp، سقف حجم/زمان/اسلات دانلود، سقف حجم/پیکسل استوری و مسیر review/pending، claim یکتای کار helper، برگشت lease، واگذاری دانلود از `AdminBot`، توقف فوروارد در حالت helper، اجرای کامل `_step` دانلود/ارسال/گزارش، بلوک `/health`) و به‌روزرسانی تست اسکریپت پنل در `tests/test_hosted_optimizations.py` برای `safe`. تست هدفمند `tests/test_heavy_work_and_helper.py tests/test_hosted_optimizations.py tests/test_hosted_server.py tests/test_delivery.py tests/test_downloader.py` → **۷۰ passed** (exit 0).
+- **بوت بستهٔ تازه از داخل `mpp-panel-bundle.tar.gz` روی DB خالی (ویندوز، `MPP_HEAVY_WORK=safe`، پورت ۸۸۹۶):** `/health` → **200** با `"coordination": {"role": "primary", "heavy_mode": "safe", ...}` و لاگ `heavy work is in safe mode: at most 1 heavy job at a time; download max 10 MB / 45s; story max 8 MB / 16000000 pixels / 30s`. حجم بسته **4,190,608 بایت**، SHA-256 `897a08ea6ba24662031dd610713eb94115d21b0f8fe4ae13af25fffdc73ec7d7`.
+- **نتیجهٔ تست نهایی:** `pytest tests -q` کامل → **۱٬۱۸۴ تست جمع‌آوری‌شده، exit 0** (لاگ واقعی: `C:/Users/ali/AppData/Local/Temp/mpp-full-pytest-grow.log`)؛ `ruff check .` → `All checks passed!` (exit 0)؛ `bash -n deploy/panel/start-panel.sh` → exit 0؛ `git diff --check` → exit 0؛ اسکن Secret درخت کاری → «clean (work tree)».
+- **تست‌نشده:** اجرای واقعی روی Wispbyte، helper واقعی بین سرور و ویندوز، و helper با فایل بزرگ‌تر از ۱۰MB در تلگرام واقعی (T-130/T-131).
+
+---
+
 ## [Unreleased] — ۲۰۲۶-۱۲-۱۹
 
 ### Added — حالت سبک سرور (`MPP_HEAVY_WORK`) و انتقال کارهای سنگین به کامپیوتر مالک
